@@ -24,6 +24,12 @@ public struct ScannerEngine: Sendable {
         "partitions", "service worker", "profiles", "application support", "containers"
     ]
 
+    private static let cacheDirectoryNames: Set<String> = [
+        "cache", "caches", "code cache", "gpucache", "gpupersistentcache", "cachestorage",
+        "cacheddata", "cachedextensionvsixs", "dawncache", "dawngraphitecache",
+        "dawnwebgpucache", "shadercache", "grshadercache", "scriptcache"
+    ]
+
     public func scan(config: ScannerConfig, onProgress: @Sendable (String) async -> Void) async -> ScanReport {
         let lang = config.language
         L10n.current = lang
@@ -45,8 +51,11 @@ public struct ScannerEngine: Sendable {
         var apps: [AppInfo] = []
         var seen = Set<String>()
         var omittedWarnings = 0
+        var noticed = Set<String>()
 
-        func warn(_ message: String) {
+        func warn(_ message: String, kind: ScanNoticeKind = .unreadable) {
+            guard noticed.insert(message).inserted else { return }
+            report.noticeCounts[kind, default: 0] += 1
             if report.warnings.count < 100 { report.warnings.append(message) } else { omittedWarnings += 1 }
         }
         func entries(_ path: String) -> [String] {
@@ -59,7 +68,7 @@ public struct ScannerEngine: Sendable {
                         ja: "\(display(path)) を読み取れませんでした: \(error.localizedDescription)",
                         zh: "无法读取 \(display(path))：\(error.localizedDescription)",
                         language: lang
-                    ))
+                    ), kind: Self.isPermissionError(error) ? .permission : .unreadable)
                 }
                 return []
             }
@@ -125,6 +134,12 @@ public struct ScannerEngine: Sendable {
                 } else {
                     let norm = normalized(seg)
                     if norm.count >= 4 { nameTokens.insert(norm) }
+                    // Shared desktop shells commonly use <AppName>Shell for
+                    // their data root (for example LarkShell). Match the base
+                    // as a complete name, never an arbitrary prefix.
+                    if norm.hasSuffix("shell"), norm.count >= 9 {
+                        nameTokens.insert(String(norm.dropLast(5)))
+                    }
                 }
             }
             if cleaned.count >= 2 && !cleaned[0].contains(".") && !cleaned[1].contains(".") {
@@ -167,43 +182,73 @@ public struct ScannerEngine: Sendable {
             }
         }
         func add(_ path: String, category: CleanupCategory, tier: CleanupTier, rule: ScanRuleKey,
-                 inspectionOnly: Bool = false, title: String? = nil, owner: AppInfo? = nil) {
-            guard !Task.isCancelled, !seen.contains(path), !report.items.contains(where: { FileSafety.isBelow(path, $0.path) || FileSafety.isBelow($0.path, path) }) else { return }
+                 inspectionOnly: Bool = false, title: String? = nil, owner: AppInfo? = nil, depth: Int = 0) {
+            guard !Task.isCancelled, !seen.contains(path),
+                  !report.items.contains(where: { $0.path == path || FileSafety.isBelow(path, $0.path) }) else { return }
+            if report.items.contains(where: { FileSafety.isBelow($0.path, path) }) {
+                // An already-discovered nested updater/log must not hide the
+                // rest of a larger cache tree. Partition its remaining siblings.
+                if category == .browserAndAppCache, depth < 6, directory(path),
+                   !FileSafety.isProtectedName(URL(fileURLWithPath: path).lastPathComponent), !path.hasSuffix(".app") {
+                    for child in entries(path) where !child.hasPrefix(".") {
+                        add(path + "/" + child, category: category, tier: tier, rule: rule, depth: depth + 1)
+                    }
+                }
+                return
+            }
             do {
                 if !inspectionOnly { try FileSafety.validate(path, roots: environment.writableRoots) }
                 let matching = owner.map { [$0] } ?? owners(path)
                 let ownerBundleIDs = Array(Set(matching.map(\.bundleID).filter { !$0.isEmpty })).sorted()
                 let ownerAppPaths = Array(Set(matching.map(\.path).filter { !$0.isEmpty })).sorted()
-                guard inspectionOnly || !activity.isBusy(path: path, bundleIDs: ownerBundleIDs, appPaths: ownerAppPaths) else {
-                    warn(L10n.tr(
-                        en: "Skipped item currently in use: \(display(path))",
-                        ja: "使用中の項目をスキップしました: \(display(path))",
-                        zh: "已跳过正在使用的项目：\(display(path))",
-                        language: lang
-                    ))
-                    return
-                }
-                let stamp = try FileSafety.tree(path, rejectProtectedData: !inspectionOnly, includeContent: !inspectionOnly)
+                let busy = !inspectionOnly && activity.isBusy(path: path, bundleIDs: ownerBundleIDs, appPaths: ownerAppPaths)
+                let stamp = try FileSafety.tree(path, rejectProtectedData: !inspectionOnly, includeContent: false)
                 guard stamp.allocatedBytes >= minimumBytes else { return }
-                if !inspectionOnly && stamp.newestModification > cutoff { return }
+                let recent = !inspectionOnly && stamp.newestModification > cutoff
+                // Split mixed cache/profile trees, leaving atomic updater bundles intact.
+                // Never descend into .app packages or known personal-data stores.
+                if category == .browserAndAppCache && recent && depth < 4 && directory(path) && !path.hasSuffix(".app") {
+                    let parts = entries(path).filter { !$0.hasPrefix(".") }
+                    let directories = parts.filter { directory(path + "/" + $0) }
+                    let looseBytes = parts.filter { !directory(path + "/" + $0) }.reduce(Int64(0)) { total, name in
+                        total + (((try? fm.attributesOfItem(atPath: path + "/" + name)[.size]) as? NSNumber)?.int64Value ?? 0)
+                    }
+                    if !directories.isEmpty && looseBytes < minimumBytes {
+                        let before = report.items.count
+                        for part in parts {
+                            add(path + "/" + part, category: category, tier: tier, rule: rule, depth: depth + 1)
+                        }
+                        if report.items.count > before { return }
+                    }
+                }
                 seen.insert(path)
                 let resolvedAppName = matching.first(where: { !$0.name.isEmpty })?.name
                     ?? environment.writableRoots.first(where: { FileSafety.isBelow(path, $0) }).flatMap { String(path.dropFirst($0.count + 1)).components(separatedBy: "/").first }
                     ?? URL(fileURLWithPath: path).lastPathComponent
                 report.items.append(ScanItem(title: title ?? URL(fileURLWithPath: path).lastPathComponent,
                     appName: resolvedAppName,
-                    category: category, tier: tier, path: path,
+                    category: category, tier: recent ? .review : tier, path: path,
                     reason: rule.reason(in: lang), impactNote: rule.impact(in: lang), stamp: stamp,
                     ownerBundleIDs: ownerBundleIDs, ownerAppPaths: ownerAppPaths,
-                    inspectionOnly: inspectionOnly, ruleKey: rule))
+                    inspectionOnly: inspectionOnly || busy, ruleKey: rule,
+                    availability: inspectionOnly ? .inspectionOnly : busy ? .inUse : recent ? .recent : .ready))
             } catch is CancellationError { }
+            catch SafetyError.protectedData {
+                warn(L10n.tr(en: "Personal data preserved: \(display(path))", ja: "個人データを保持: \(display(path))", zh: "已保留个人数据：\(display(path))", language: lang), kind: .protectedData)
+                if category == .browserAndAppCache, depth < 6, directory(path),
+                   !FileSafety.isProtectedName(URL(fileURLWithPath: path).lastPathComponent), !path.hasSuffix(".app") {
+                    for child in entries(path) where !child.hasPrefix(".") {
+                        add(path + "/" + child, category: category, tier: .review, rule: rule, depth: depth + 1)
+                    }
+                }
+            }
             catch {
                 warn(L10n.tr(
                     en: "Skipped \(display(path)): \(error.localizedDescription)",
                     ja: "\(display(path)) をスキップしました: \(error.localizedDescription)",
                     zh: "已跳过 \(display(path))：\(error.localizedDescription)",
                     language: lang
-                ))
+                ), kind: Self.isPermissionError(error) ? .permission : .unreadable)
             }
         }
         func children(_ path: String, category: CleanupCategory, tier: CleanupTier, rule: ScanRuleKey) {
@@ -255,7 +300,7 @@ public struct ScannerEngine: Sendable {
         }
         // Structural discovery is bounded and never descends into arbitrary application data.
         func discover(_ path: String, depth: Int, inSupport: Bool) {
-            guard depth <= 4, !Task.isCancelled else { return }
+            guard depth <= 8, !Task.isCancelled else { return }
             let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
             if name == "org.sparkle-project.sparkle" {
                 children(path + "/Installation", category: .updaterLeftovers, tier: .safe, rule: .sparkle)
@@ -266,8 +311,8 @@ public struct ScannerEngine: Sendable {
                 return
             }
             if name == "logs" || name == "log" { scanLogs(path, depth: 0); return }
-            if inSupport && ["cache", "caches", "code cache", "gpucache", "cachestorage", "cacheddata", "cachedextensionvsixs"].contains(name) {
-                children(path, category: .browserAndAppCache, tier: .review, rule: .appSupportCache)
+            if inSupport && Self.cacheDirectoryNames.contains(name) {
+                add(path, category: .browserAndAppCache, tier: .review, rule: .appSupportCache)
                 return
             }
             // Do not traverse databases, sessions, browser profiles' private data or content stores.
@@ -280,9 +325,17 @@ public struct ScannerEngine: Sendable {
         }
         func scanLogs(_ path: String, depth: Int) {
             guard depth <= 5, !Task.isCancelled else { return }
+            if depth == 0 && path != library + "/Logs" && entries(path).count > 1 && Self.isLogTree(path) {
+                add(path, category: .logsAndDevCache, tier: .review, rule: .logFile)
+                return
+            }
             for child in entries(path) where !child.hasPrefix(".") {
                 let next = path + "/" + child
-                if directory(next) { scanLogs(next, depth: depth + 1) }
+                if directory(next) {
+                    if Self.isLogTree(next) {
+                        add(next, category: .logsAndDevCache, tier: .review, rule: .logFile)
+                    } else { scanLogs(next, depth: depth + 1) }
+                }
                 else if Self.isLogFile(child) {
                     add(next, category: .logsAndDevCache, tier: .safe, rule: .logFile)
                 }
@@ -296,7 +349,10 @@ public struct ScannerEngine: Sendable {
         let support = library + "/Application Support"
         for entry in entries(support) where !entry.hasPrefix(".") && entry != "MacSlim" {
             let root = support + "/" + entry
-            if directory(root) { discover(root, depth: 0, inSupport: true) }
+            if directory(root) {
+                await onProgress(L10n.tr(en: "Inspecting \(entry) · \(report.items.count) items found…", ja: "確認中 \(entry)・\(report.items.count) 件検出…", zh: "检查 \(entry) · 已发现 \(report.items.count) 项…", language: lang))
+                discover(root, depth: 0, inSupport: true)
+            }
         }
         // Container enumeration is limited to documented Library cache/log and updater locations.
         for entry in entries(library + "/Containers") where !entry.hasPrefix(".") {
@@ -333,11 +389,14 @@ public struct ScannerEngine: Sendable {
                 children(root, category: .browserAndAppCache, tier: .review, rule: .userCache)
             }
         }
-        for name in ["pip", "Homebrew", "node-gyp"] {
+        for name in entries(caches) where ["pip", "homebrew", "node-gyp"].contains(name.lowercased()) {
             let root = caches + "/" + name
             if directory(root) {
                 children(root, category: .logsAndDevCache, tier: .review, rule: .devToolCache)
             }
+        }
+        for root in environment.developerDownloadRoots where directory(root) {
+            children(root, category: .logsAndDevCache, tier: .review, rule: .devToolCache)
         }
         scanLogs(library + "/Logs", depth: 0)
 
@@ -394,6 +453,28 @@ public struct ScannerEngine: Sendable {
                 }
             }
         }
+        // Hash only selectable candidates after metadata discovery. In-use and
+        // inspection rows are visible without reading gigabytes of active data.
+        var verified: [ScanItem] = []
+        for var item in report.items {
+            if item.inspectionOnly { verified.append(item); continue }
+            if Task.isCancelled { continue }
+            await onProgress(L10n.tr(en: "Verifying \(item.appName): \(item.title)…", ja: "検証中 \(item.appName): \(item.title)…", zh: "核验 \(item.appName)：\(item.title)…", language: lang))
+            do {
+                let sealed = try FileSafety.tree(item.path, rejectProtectedData: true)
+                guard sealed.root == item.stamp.root, sealed.fingerprint == item.stamp.fingerprint,
+                      sealed.allocatedBytes == item.stamp.allocatedBytes,
+                      sealed.newestModification == item.stamp.newestModification else {
+                    throw SafetyError.refused(L10n.tr(en: "Changed during scan; rescan required", ja: "スキャン中に変更されました。再スキャンが必要です", zh: "扫描期间发生变化，请重新扫描", language: lang))
+                }
+                item.stamp = sealed
+                verified.append(item)
+            } catch is CancellationError { }
+            catch {
+                warn("\(display(item.path)): \(error.localizedDescription)", kind: error is SafetyError ? .unreadable : Self.isPermissionError(error) ? .permission : .unreadable)
+            }
+        }
+        report.items = verified
         report.canceled = Task.isCancelled
         if omittedWarnings > 0 {
             report.warnings.append(L10n.tr(
@@ -403,9 +484,31 @@ public struct ScannerEngine: Sendable {
                 language: lang
             ))
         }
-        let order: [CleanupCategory] = [.updaterLeftovers, .browserAndAppCache, .logsAndDevCache, .redundantFrameworks]
-        report.items.sort { $0.category == $1.category ? $0.sizeBytes > $1.sizeBytes : order.firstIndex(of: $0.category)! < order.firstIndex(of: $1.category)! }
+        report.items.sort { $0.sizeBytes > $1.sizeBytes }
         return report
+    }
+
+    private static func isPermissionError(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == NSCocoaErrorDomain && [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(e.code) { return true }
+        if e.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(e.code) { return true }
+        if let underlying = e.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionError(underlying) }
+        return false
+    }
+
+    public static func isLogTree(_ path: String, depth: Int = 0) -> Bool {
+        let fm = FileManager.default
+        guard depth < 16 else { return false }
+        guard let children = try? fm.contentsOfDirectory(atPath: path), !children.isEmpty else { return false }
+        for child in children {
+            if Task.isCancelled || FileSafety.isProtectedName(child) { return false }
+            let next = path + "/" + child
+            guard let type = (try? fm.attributesOfItem(atPath: next)[.type]) as? FileAttributeType else { return false }
+            if type == .typeDirectory {
+                if !isLogTree(next, depth: depth + 1) { return false }
+            } else if type != .typeRegular || !isLogFile(child) { return false }
+        }
+        return true
     }
 
     private func display(_ path: String) -> String { path.replacingOccurrences(of: environment.homeDirectory, with: "~") }

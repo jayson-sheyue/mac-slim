@@ -63,6 +63,10 @@ public struct CleanerEngine: Sendable {
             }
             try FileSafety.validate(item.path, roots: environment.writableRoots)
             try validateRulePath(item)
+            let running = activity()
+            guard !running.isBusy(path: item.path, bundleIDs: item.ownerBundleIDs, appPaths: item.ownerAppPaths) else {
+                throw SafetyError.refused(L10n.tr(en: "Associated application or updater is running; quit normally and rescan.", ja: "関連アプリまたは更新処理が実行中です。通常終了後に再スキャンしてください。", zh: "关联应用或更新器正在运行，请正常退出后重新扫描。"))
+            }
             let current = try FileSafety.tree(item.path, rejectProtectedData: true)
             guard current == item.stamp else {
                 throw SafetyError.refused(L10n.tr(
@@ -71,8 +75,7 @@ public struct CleanerEngine: Sendable {
                     zh: "扫描后内容已变化，请重新扫描"
                 ))
             }
-            let running = activity()
-            guard !running.isBusy(path: item.path, bundleIDs: item.ownerBundleIDs, appPaths: item.ownerAppPaths) else {
+            guard !activity().isBusy(path: item.path, bundleIDs: item.ownerBundleIDs, appPaths: item.ownerAppPaths) else {
                 throw SafetyError.refused(L10n.tr(
                     en: "Associated application or updater is running; skipped. Please quit it and scan again.",
                     ja: "関連アプリまたはアップデータが実行中のためスキップしました。終了後に再スキャンしてください。",
@@ -162,6 +165,7 @@ public struct CleanerEngine: Sendable {
     }
 
     private func validateRulePath(_ item: ScanItem) throws {
+        if environment.developerDownloadRoots.contains(where: { FileSafety.isBelow(item.path, $0) }) { return }
         let components = item.path.components(separatedBy: "/").map { $0.lowercased() }
         let caches = environment.library + "/Caches"
         if FileSafety.isBelow(item.path, caches) {
@@ -176,10 +180,11 @@ public struct CleanerEngine: Sendable {
             }
             return
         }
-        if FileSafety.isBelow(item.path, environment.library + "/Logs"), ScannerEngine.isLogFile(URL(fileURLWithPath: item.path).lastPathComponent) { return }
-        let markers: Set<String> = ["cache", "caches", "code cache", "gpucache", "cachestorage", "cacheddata", "cachedextensionvsixs", "updatepackages", "crx_cache", "logs", "log"]
+        if FileSafety.isBelow(item.path, environment.library + "/Logs"),
+           ScannerEngine.isLogFile(URL(fileURLWithPath: item.path).lastPathComponent) || ScannerEngine.isLogTree(item.path) { return }
+        let markers: Set<String> = ["cache", "caches", "code cache", "gpucache", "gpupersistentcache", "dawncache", "dawngraphitecache", "dawnwebgpucache", "shadercache", "grshadercache", "scriptcache", "cachestorage", "cacheddata", "cachedextensionvsixs", "updatepackages", "crx_cache", "logs", "log"]
         let parents = components.dropLast()
-        if parents.contains(where: { markers.contains($0) }) { return }
+        if parents.contains(where: { markers.contains($0) }) || components.last.map({ markers.contains($0) }) == true { return }
         if item.path.lowercased().contains("/org.sparkle-project.sparkle/installation/") || item.path.lowercased().contains("/larkshell/update/") { return }
         throw SafetyError.refused(L10n.tr(
             en: "Target does not match a supported cache, update package, or log layout",

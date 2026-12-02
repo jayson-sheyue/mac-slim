@@ -78,6 +78,20 @@ public struct MainView: View {
                     }
                 }.padding(12).frame(minWidth: 185, idealWidth: 205, maxWidth: 235)
                 VStack(alignment: .leading, spacing: 0) {
+                    if !store.items.isEmpty {
+                        HStack(alignment: .top, spacing: 18) {
+                            spaceSummary(L10n.tr(en: "Listed usage", ja: "検出した使用量", zh: "列出占用", language: lang), bytes: store.discoveredBytes)
+                            spaceSummary(L10n.tr(en: "Review to remove", ja: "確認して整理", zh: "可确认清理", language: lang), bytes: store.cleanableBytes)
+                            spaceSummary(L10n.tr(en: "In use", ja: "使用中", zh: "正在使用", language: lang), bytes: store.inUseBytes)
+                            Spacer(minLength: 0)
+                        }.padding(.horizontal, 12).padding(.top, 12)
+                        Picker(L10n.tr(en: "Show", ja: "表示", zh: "显示", language: lang), selection: $store.availabilityFilter) {
+                            Text(L10n.tr(en: "All states", ja: "すべての状態", zh: "全部状态", language: lang)).tag(Optional<ScanAvailability>.none)
+                            ForEach(ScanAvailability.allCases, id: \.self) { state in
+                                Text(state.title(in: lang)).tag(Optional(state))
+                            }
+                        }.pickerStyle(.menu).padding(.horizontal, 12).padding(.top, 8)
+                    }
                     HStack(spacing: 8) {
                         TextField(L10n.tr(
                             en: "Search app or path",
@@ -112,9 +126,9 @@ public struct MainView: View {
                                 : L10n.tr(en: "Inspect Historical Files You Can Remove", ja: "削除可能な過去のファイルを確認", zh: "检查可以移除的历史文件", language: lang)
                             ).font(.title3.weight(.semibold))
                             Text(L10n.tr(
-                                en: "Detects update packages, caches, and logs across apps by directory layout. Recently modified files are preserved; unknown caches require manual review.",
-                                ja: "ディレクトリ構造に基づいて各アプリの更新パッケージ、キャッシュ、ログを識別します。最近変更されたファイルは保持され、未知のキャッシュは確認後に手動で選択します。",
-                                zh: "按目录结构识别不同应用的更新包、缓存和日志。近期修改的文件会保留，未知缓存需要你检查后选择。",
+                                en: "Finds update packages, caches, and logs, largest first. Recent content requires manual review. In-use items show their size and remain locked until you quit the related app and rescan.",
+                                ja: "更新パッケージ、キャッシュ、ログを大きい順に表示します。最近のデータは手動確認が必要です。使用中の項目はサイズを表示し、関連アプリの終了後に再スキャンするまで保護します。",
+                                zh: "按体积从大到小找出更新包、缓存和日志。近期内容需要手动确认；使用中项目显示占用，退出关联应用并重新扫描后再处理。",
                                 language: lang
                             )).foregroundColor(.secondary)
                             Text(L10n.tr(
@@ -136,9 +150,9 @@ public struct MainView: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "lock.shield").foregroundColor(.secondary)
                                 Text(L10n.tr(
-                                    en: "Items in this view are for inspection only. MacSlim never modifies or deletes files inside .app bundles so code signatures stay intact.",
-                                    ja: "この表示の項目は確認専用です。コード署名を保護するため、MacSlim は .app バンドル内のファイルを変更・削除しません。",
-                                    zh: "当前视图中的项目仅供检查。为保护应用代码签名完整，MacSlim 不会勾选或删除 .app 应用包内文件。",
+                                    en: "These items cannot be selected. Quit related apps and rescan for in-use data. Installed app frameworks always remain inspection-only.",
+                                    ja: "これらの項目は選択できません。使用中のデータは関連アプリ終了後に再スキャンしてください。インストール済みフレームワークは常に確認専用です。",
+                                    zh: "这些项目暂不可选。使用中内容请退出关联应用后重扫；已安装应用的旧内核始终仅供检查。",
                                     language: lang
                                 )).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
@@ -167,9 +181,9 @@ public struct MainView: View {
                     Text(store.phase).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     if !store.warnings.isEmpty {
                         Button(L10n.tr(
-                            en: "\(store.warnings.count) Notice(s)",
-                            ja: "\(store.warnings.count) 件の通知",
-                            zh: "\(store.warnings.count) 条提示",
+                            en: "\(store.noticeTotal) Notice(s)",
+                            ja: "\(store.noticeTotal) 件の通知",
+                            zh: "\(store.noticeTotal) 条提示",
                             language: lang
                         )) { showWarnings = true }
                     }
@@ -215,41 +229,48 @@ public struct MainView: View {
                     zh: "权限不足或无法确认用途时会保留文件。需要扫描受保护目录时，可在系统设置中授予完全磁盘访问权限。",
                     language: lang
                 )).font(.callout)
+                ForEach(ScanNoticeKind.allCases, id: \.self) { kind in
+                    if let count = store.noticeCounts[kind], count > 0 {
+                        Text("\(kind.title(in: lang)): \(count)").font(.callout.weight(.medium))
+                    }
+                }
+                Text(L10n.tr(en: "Counts include all notices; the list keeps the first 100 details. Unreadable and protected data are excluded from the listed usage total.", ja: "件数は全通知を含み、一覧は最初の100件です。読み取り不能・保護対象のデータは使用量の合計に含みません。", zh: "分类计数包含全部提示，列表保留前 100 条详情。列出占用不包含不可读或受保护内容，不代表全盘用量。", language: lang)).font(.caption).foregroundColor(.secondary)
                 List(store.warnings, id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
                 Button(L10n.tr(en: "Close", ja: "閉じる", zh: "关闭", language: lang)) { showWarnings = false }
                     .keyboardShortcut(.cancelAction)
             }.padding(20).frame(width: 600, height: 430)
         }
-        .confirmationDialog(
-            L10n.tr(
-                en: "\(store.cleanMode.title(in: lang)) (\(store.selectedItems.count) item(s))?",
-                ja: "\(store.selectedItems.count) 件の項目を「\(store.cleanMode.title(in: lang))」しますか？",
-                zh: "\(store.cleanMode.title(in: lang)) \(store.selectedItems.count) 个项目？",
-                language: lang
-            ),
-            isPresented: $confirmClean,
-            titleVisibility: .visible
-        ) {
-            Button(store.cleanMode.title(in: lang), role: store.cleanMode == .permanentDelete ? .destructive : nil) {
-                store.startCleanSelected()
-            }
-            Button(L10n.tr(en: "Cancel", ja: "キャンセル", zh: "取消", language: lang), role: .cancel) {}
-        } message: {
-            Text(store.cleanMode == .permanentDelete
-                ? L10n.tr(
-                    en: "Permanent deletion cannot be undone. Offline caches or developer tool resources may need to be downloaded again—please review selected items first.",
-                    ja: "完全削除は取り消せません。オフラインキャッシュや開発ツール資源の再ダウンロードが必要になる場合があるため、選択項目を先に確認してください。",
-                    zh: "永久删除无法撤销。离线缓存或开发工具资源可能需要重新下载，请先检查所选项目。",
-                    language: lang
-                )
-                : L10n.tr(
-                    en: "Files will be moved to Trash and can be restored from Cleanup History. Existing files at the original path are never overwritten; items cannot be restored after emptying Trash.",
-                    ja: "ファイルはゴミ箱へ移動され、履歴から復元できます。元の場所に同名ファイルがある場合は上書きしません。ゴミ箱を空にした後は復元できません。",
-                    zh: "文件会移至废纸篓，可在清理记录中恢复。原位置存在同名文件时不会覆盖；清空废纸篓后无法恢复。",
-                    language: lang
-                )
-            )
+        .sheet(isPresented: $confirmClean) { confirmationView }
+    }
+    private func spaceSummary(_ title: String, bytes: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Text(ByteFormatting.string(fromBytes: bytes)).font(.title3.weight(.semibold)).monospacedDigit()
         }
+    }
+    private var confirmationView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.tr(en: "Review selected items", ja: "選択項目の最終確認", zh: "确认所选清理项目", language: lang)).font(.title3.weight(.semibold))
+            Text("\(store.selectedItems.count) · \(ByteFormatting.string(fromBytes: store.selectedBytes)) · \(store.cleanMode.title(in: lang))").font(.headline)
+            Text(store.cleanMode == .permanentDelete
+                 ? L10n.tr(en: "Permanent deletion cannot be undone. Check every path and impact below.", ja: "完全削除は取り消せません。各パスと影響を確認してください。", zh: "永久删除无法撤销，请逐项确认下方路径与影响。", language: lang)
+                 : L10n.tr(en: "Moves to Trash with recovery records. Emptying Trash prevents recovery. Offline resources may need re-downloading.", ja: "復元記録を残してゴミ箱へ移動します。空にすると復元できません。オフライン資源の再取得が必要な場合があります。", zh: "移至废纸篓并记录恢复位置，清空后无法恢复；离线资源可能需要重新下载。", language: lang)).font(.callout)
+            List(store.selectedItems) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(item.appName) · \(item.title) · \(item.formattedSize)").font(.headline)
+                    Text(item.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(.caption).textSelection(.enabled)
+                    Text(item.localizedImpact(in: lang)).font(.caption).foregroundColor(.secondary)
+                }.padding(.vertical, 4)
+            }
+            HStack {
+                Button(L10n.tr(en: "Cancel", ja: "キャンセル", zh: "取消", language: lang), role: .cancel) { confirmClean = false }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(store.cleanMode.title(in: lang), role: .destructive) {
+                    confirmClean = false
+                    store.startCleanSelected()
+                }.buttonStyle(.borderedProminent).disabled(!store.canClean)
+            }
+        }.padding(20).frame(width: 600, height: 480)
     }
     private func filterRow(_ title: String, icon: String, category: CleanupCategory?) -> some View {
         Button { store.selectedCategory = category } label: {
@@ -271,9 +292,9 @@ public struct MainView: View {
                     .foregroundColor(.secondary)
                     .frame(width: 16, height: 18)
                     .help(L10n.tr(
-                        en: "Inspection only: app bundles are never modified to protect code signatures.",
-                        ja: "確認専用: コード署名を保護するためアプリバンドルは変更しません。",
-                        zh: "仅供检查：为保护代码签名，不修改已安装应用包。",
+                        en: item.availability.explanation(in: .en),
+                        ja: item.availability.explanation(in: .ja),
+                        zh: item.availability.explanation(in: .zhHans),
                         language: lang
                     ))
             } else {
@@ -309,15 +330,7 @@ public struct MainView: View {
                     .disabled(store.isBusy)
                 }
                 HStack {
-                    Text(item.inspectionOnly
-                        ? L10n.tr(
-                            en: "Inspection Only (Protected)",
-                            ja: "確認専用（保護対象）",
-                            zh: "仅供检查（保护签名，不可删除）",
-                            language: lang
-                        )
-                        : item.tier.title(in: lang)
-                    )
+                    Text(item.availability == .ready ? item.tier.title(in: lang) : item.availability.title(in: lang))
                         .foregroundColor(item.tier == .safe && !item.inspectionOnly ? .secondary : .primary)
                     Text("· \(item.appName) · \(item.category.title(in: lang))").foregroundColor(.secondary)
                     Spacer()
@@ -356,18 +369,18 @@ public struct MainView: View {
             ).disabled(store.isBusy)
             Stepper(
                 L10n.tr(
-                    en: "Preserve files modified within \(store.config.minimumAgeDays) day(s)",
-                    ja: "直近 \(store.config.minimumAgeDays) 日以内のファイルを保持",
-                    zh: "保留近期 \(store.config.minimumAgeDays) 天的文件",
+                    en: "Recent-content boundary: \(store.config.minimumAgeDays) day(s)",
+                    ja: "最近のデータの基準: \(store.config.minimumAgeDays) 日",
+                    zh: "近期内容界线：\(store.config.minimumAgeDays) 天",
                     language: lang
                 ),
                 value: $store.config.minimumAgeDays,
                 in: 1...3650
             ).disabled(store.isBusy)
             Text(L10n.tr(
-                en: "All contents inside a cleanup candidate must be older than the retention period. Rescan is required after changing scan thresholds. Legacy framework inspection is not filtered by age.",
-                ja: "整理候補内のすべての項目が保持期間より古い必要があります。スキャン条件を変更した後は再スキャンが必要です。旧フレームワークの確認は保持期間の影響を受けません。",
-                zh: "清理候选中的所有内容都必须早于保留日期。修改设置后需要重新扫描。旧版内核检查不受保留日期限制。",
+                en: "Recent items stay visible but are never recommended automatically. Review their purpose before selecting. In-use items require quitting the related app and rescanning; personal data remains protected.",
+                ja: "最近の項目も表示しますが、自動推奨しません。用途を確認して選択してください。使用中の項目は関連アプリ終了後に再スキャンが必要です。個人データは保護します。",
+                zh: "近期项目也会显示，但不会自动建议清理。请核对用途后勾选；使用中项目须退出关联应用后重扫，个人数据仍受保护。",
                 language: lang
             )).font(.callout).foregroundColor(.secondary)
             Divider()

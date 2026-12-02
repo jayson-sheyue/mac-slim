@@ -136,14 +136,14 @@ struct MacSlimTests {
             func found(_ path: String) -> ScanItem? { report.items.first { $0.path == path } }
             check(report.warnings.contains { $0.contains("Locked") }, "Permission-denied directory reported instead of claiming complete scan")
             check(found(shipit)?.isSelected == true, "Unlisted Electron app: old ShipIt archive discovered and selected")
-            check(found(recentShipit) == nil, "Recently written updater is preserved")
+            check(found(recentShipit)?.availability == .recent && found(recentShipit)?.isSelected == false, "Recent updater is visible for manual review, never preselected")
             check(found(sparkle)?.category == .updaterLeftovers, "Unlisted Sparkle app discovered structurally")
             check(found(meeting)?.category == .updaterLeftovers, "Generic sandbox UpdatePackages discovered")
             check(found(containerSparkle)?.category == .updaterLeftovers, "Sparkle updater discovered inside generic sandbox cache")
             check(found(lark) != nil && found(google) != nil, "Lark and Google updater archives discovered")
             check(found(cache)?.tier == .review && found(cache)?.isSelected == false, "Unknown application cache requires review")
-            check(found(appCache)?.tier == .review, "Unlisted Application Support cache discovered")
-            check(found(log)?.isSelected == true && found(recentLog) == nil, "Old Chinese/space-path logs selected; recent log preserved")
+            check(report.items.contains { FileSafety.isBelow(appCache, $0.path) && $0.tier == .review }, "Unlisted Application Support cache discovered as a grouped candidate")
+            check(report.items.contains { FileSafety.isBelow(log, $0.path) && FileSafety.isBelow(recentLog, $0.path) && $0.availability == .recent && !$0.isSelected }, "Mixed Chinese/space-path logs grouped for explicit review")
             check(found(swCache)?.tier == .review, "Generic Chromium profile CacheStorage discovered without browser-name whitelist")
             check(!report.items.contains { $0.path == cookies || FileSafety.isBelow(cookies, $0.path) }, "Cookie-containing cache subtree is protected")
             check(found(cookieWAL) == nil, "Cookie WAL sidecar is protected even without the primary database")
@@ -368,7 +368,7 @@ struct MacSlimTests {
             check(realisticFound(idleSparkle)?.isSelected == true, "Lowercase Sparkle installation path discovered under realistic activity")
             check(realisticFound(siblingVendorLog)?.isSelected == true, "Running com.google.Chrome does not falsely block sibling com.google.* tool logs")
             check(realisticFound(idleDevCache)?.tier == .review, "Developer tool cache discovered without false-positive busy match on Caches/apple")
-            check(realisticFound(activeChromeCache) == nil && realisticFound(activeHelperLog) == nil, "Actively running app cache and sub-bundle helper logs remain protected")
+            check(realisticFound(activeChromeCache)?.availability == .inUse && realisticFound(activeChromeCache)?.inspectionOnly == true && realisticFound(activeHelperLog)?.inspectionOnly == true, "Running app cache and helper logs are visible, measured, and locked")
 
             let realisticRecovery = try RecoveryStore(directory: root.appendingPathComponent("RealisticRecovery"))
             let realisticCleaner = CleanerEngine(environment: realisticEnv, recovery: realisticRecovery, activity: realisticActivity, testTrashDirectory: trash)
@@ -413,6 +413,104 @@ struct MacSlimTests {
                 check(false, "Selection regression fixtures available")
             }
 
+            // Deep discovery: mixed ages, grouped small files, protected siblings,
+            // visible active data, and the complete confirm / trash / restore path.
+            let powerHome = root.appendingPathComponent("Power Home").path
+            let powerEnv = ScanEnvironment(homeDirectory: powerHome, applicationDirectories: [applications])
+            for path in powerEnv.writableRoots { try dir(path) }
+            let mixed = powerEnv.library + "/Caches/UnknownVendor/mixed"
+            for n in 0..<6 { try file(mixed + "/old-resources/part-\(n).bin") }
+            try ageTree(mixed + "/old-resources")
+            try file(mixed + "/new.marker", old: false, megabytes: 0)
+            let protectedMixed = powerEnv.library + "/Caches/AnotherVendor/mixed"
+            try file(protectedMixed + "/Cookies")
+            for n in 0..<6 { try file(protectedMixed + "/render-cache/part-\(n).bin") }
+            try ageTree(protectedMixed + "/render-cache")
+            let smallLogs = powerEnv.library + "/Logs/UnlistedTool"
+            for n in 0..<6 { try file(smallLogs + "/part-\(n).log") }
+            try ageTree(smallLogs)
+            let shaderCache = powerEnv.library + "/Application Support/UnknownRenderer/Default/DawnWebGPUCache"
+            for n in 0..<6 { try file(shaderCache + "/chunk-\(n)") }
+            try ageTree(shaderCache)
+            let shellCache = powerEnv.library + "/Application Support/NovelEditorShell/Cache/render.bin"
+            try file(shellCache, megabytes: 6)
+            try ageTree(URL(fileURLWithPath: shellCache).deletingLastPathComponent().path)
+            let recentPackage = powerEnv.library + "/Caches/com.vendor.NewTool.ShipIt/update.new"
+            try file(recentPackage + "/NewTool.app/Contents/MacOS/NewTool", old: false, megabytes: 6)
+            let npmDownloads = powerHome + "/.npm/_cacache/content-v2"
+            try file(npmDownloads + "/cached-package", megabytes: 6); try ageTree(npmDownloads)
+            let npmCredentials = powerHome + "/.npmrc"
+            try file(npmCredentials, megabytes: 0)
+            let nestedLogs = powerEnv.library + "/Caches/NestedVendor/profile/logs"
+            try file(nestedLogs + "/debug.log", megabytes: 3)
+            try file(nestedLogs + "/previous.log", megabytes: 3); try ageTree(nestedLogs)
+            let neighboringCache = powerEnv.library + "/Caches/NestedVendor/profile/assets"
+            try file(neighboringCache + "/data.bin", megabytes: 6); try ageTree(neighboringCache)
+            let powerScanner = ScannerEngine(environment: powerEnv, activity: inactive)
+            let powerReport = await powerScanner.scan(config: ScannerConfig()) { _ in }
+            func powerFound(_ path: String) -> ScanItem? { powerReport.items.first { $0.path == path } }
+            check(powerFound(mixed + "/old-resources")?.availability == .ready, "One new marker no longer hides old cache subdirectories")
+            check(powerFound(protectedMixed + "/render-cache") != nil && fm.fileExists(atPath: protectedMixed + "/Cookies"), "Protected cookie sibling does not hide separate cache assets")
+            check(powerReport.noticeCounts[.protectedData, default: 0] > 0, "Protected-data notices have an explicit category")
+            check(powerFound(smallLogs) != nil, "Small logs aggregate above minimum size as one log-only folder")
+            check(powerFound(shaderCache) != nil, "Modern renderer cache layouts discovered without brand whitelist")
+            check(powerFound(recentPackage)?.availability == .recent && powerFound(recentPackage)?.isSelected == false, "Large recent update package is visible and requires explicit selection")
+            check(powerFound(npmDownloads)?.category == .logsAndDevCache && powerFound(npmCredentials) == nil, "Npm download cache is discovered while credentials and project directories remain out of scope")
+            check(powerFound(nestedLogs) != nil && powerFound(neighboringCache) != nil, "Previously discovered nested logs cannot hide neighboring cache usage")
+            check(powerReport.items.filter { !$0.inspectionOnly }.allSatisfy { $0.stamp.contentFingerprint != nil }, "Every selectable scan result carries a full byte fingerprint")
+            check(zip(powerReport.items, powerReport.items.dropFirst()).allSatisfy { $0.sizeBytes >= $1.sizeBytes }, "Discovery is ordered largest first across all categories")
+            check(!powerReport.items.contains { a in powerReport.items.contains { b in a.id != b.id && FileSafety.isBelow(a.path, b.path) } }, "Discovery rows never overlap or double count parent and child")
+            let powerStore = AppStore(environment: powerEnv, storageDirectoryURL: root.appendingPathComponent("Power State"), activity: inactive, testTrashDirectory: trash)
+            powerStore.items = powerReport.items
+            powerStore.clearSelection()
+            powerStore.availabilityFilter = .recent
+            powerStore.selectAllCleanable()
+            check(powerStore.selectedItems.count == 1 && powerStore.selectedItems[0].path == recentPackage, "Status filter then select-all selects only manually reviewable recent content")
+            powerStore.selectRecommended()
+            check(!powerStore.selectedItems.contains { $0.availability == .recent }, "Recommended action never selects recent content")
+            powerStore.clearSelection()
+            guard let recentCandidate = powerFound(recentPackage) else { throw SafetyError.refused("Recent candidate missing") }
+            powerStore.setSelected(recentCandidate.id, true)
+            check(powerStore.canClean && powerStore.selectedBytes == recentCandidate.sizeBytes, "Explicit selection enables confirmation without modifying files")
+            check(fm.fileExists(atPath: recentPackage), "Review and selection perform no file operations")
+            let powerRecovery = try RecoveryStore(directory: root.appendingPathComponent("Power Recovery"))
+            let powerCleaner = CleanerEngine(environment: powerEnv, recovery: powerRecovery, activity: inactive, testTrashDirectory: trash)
+            let reviewedResult = await powerCleaner.cleanItem(recentCandidate, mode: .moveToTrash)
+            check(reviewedResult.success && !fm.fileExists(atPath: recentPackage), "Manually reviewed recent updater can be moved to Trash")
+            if let entry = await powerRecovery.all().first {
+                try await powerCleaner.restore(entry)
+                check(fm.fileExists(atPath: recentPackage), "Recent updater cleanup remains fully restorable")
+            } else { check(false, "Recent updater has recovery record") }
+            if let npmItem = powerFound(npmDownloads) {
+                let result = await powerCleaner.cleanItem(npmItem, mode: .moveToTrash)
+                check(result.success && fm.fileExists(atPath: npmCredentials), "Standard npm download cleanup preserves configuration outside exact cache roots")
+                if let entry = await powerRecovery.all().first(where: { $0.originalPath == npmDownloads }) {
+                    try await powerCleaner.restore(entry)
+                    check(fm.fileExists(atPath: npmDownloads + "/cached-package"), "Developer cache outside Library supports the same recovery checks")
+                } else { check(false, "Npm recovery entry created") }
+            } else { check(false, "Npm candidate discovered") }
+            let activeScanner = ScannerEngine(environment: powerEnv, activity: { ActivitySnapshot(executables: [recentPackage + "/NewTool.app/Contents/MacOS/NewTool"]) })
+            let activeReport = await activeScanner.scan(config: ScannerConfig()) { _ in }
+            if let row = activeReport.items.first(where: { $0.path == recentPackage }) {
+                check(row.availability == .inUse && row.inspectionOnly && !row.isSelected, "Active updater payload is visible but cannot be selected")
+                check(!(await powerCleaner.cleanItem(row, mode: .permanentDelete)).success && fm.fileExists(atPath: recentPackage), "Execution refuses in-use inspection rows even with an idle injected process state")
+                powerStore.items = [row]
+                powerStore.availabilityFilter = .inUse
+                powerStore.selectAllCleanable(); powerStore.setSelected(row.id, true)
+                check(powerStore.selectedItems.isEmpty && powerStore.inUseBytes == row.sizeBytes, "Selection commands cannot unlock active data and usage accounting remains accurate")
+            } else { check(false, "Active updater remains visible") }
+            let shellScanner = ScannerEngine(environment: powerEnv, activity: {
+                ActivitySnapshot(apps: [RunningApplication(bundleID: "io.example.NovelEditor", path: app)])
+            })
+            let shellReport = await shellScanner.scan(config: ScannerConfig()) { _ in }
+            check(shellReport.items.contains { FileSafety.isBelow(shellCache, $0.path) && $0.availability == .inUse && $0.inspectionOnly }, "Generic AppNameShell data roots inherit the exact base app running protection")
+            let canceledPowerScan = Task.detached {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await powerScanner.scan(config: ScannerConfig()) { _ in }
+            }
+            let canceledPowerReport = await canceledPowerScan.value
+            check(canceledPowerReport.canceled && !canceledPowerReport.items.contains { !$0.inspectionOnly && $0.stamp.contentFingerprint == nil }, "Canceled discovery cannot expose unverified selectable candidates")
+
             check(SemVer(string: "1.10.0")! > SemVer(string: "1.9.0")!, "Numeric release ordering")
             check(SemVer(string: "1.0.0")! > SemVer(string: "1.0.0-beta.1")!, "Stable release outranks prerelease")
             check(SemVer(string: "1.0.0+a") == SemVer(string: "1.0.0+b"), "Build metadata does not change precedence")
@@ -441,7 +539,7 @@ struct MacSlimTests {
                 if case .incompatibleSystem = UpdateEvaluator.evaluate(manifest: m, currentOSVersion: "15.0.0", currentArch: "arm64") { check(true, "Incompatible or malformed platform rejected") }
                 else { check(false, "Incompatible or malformed platform rejected") }
             }
-            if case .channelFilteredOut = UpdateEvaluator.evaluate(manifest: manifest(channel: "beta", version: "1.2.0-beta.1")) { check(true, "Stable channel excludes beta") }
+            if case .channelFilteredOut = UpdateEvaluator.evaluate(manifest: manifest(channel: "beta", version: "1.2.0-beta.1"), currentVersion: "1.1.1", preferredChannel: "stable") { check(true, "Stable channel excludes beta") }
             else { check(false, "Stable channel excludes beta") }
             let process = ProcessRunner.run("/usr/bin/seq", ["1", "30000"])
             check(process.status == 0 && process.output.contains("30000"), "Large subprocess output drains without pipe deadlock")

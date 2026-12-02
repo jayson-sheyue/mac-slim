@@ -90,23 +90,23 @@ public enum ScanRuleKey: Codable, Equatable, Sendable {
         switch self {
         case .shipIt:
             return L10n.tr(
-                en: "ShipIt update staging directory unmodified beyond the retention period",
-                ja: "保持期間を超えて変更されていない ShipIt アップデート展開ディレクトリ",
-                zh: "ShipIt 更新解压目录，内容已超过保留天数未修改",
+                en: "ShipIt update staging directory; age and running state are shown separately",
+                ja: "ShipIt アップデート展開ディレクトリ（日時と使用状態は別に表示）",
+                zh: "ShipIt 更新解压目录；新旧程度与运行状态单独标注",
                 language: language
             )
         case .sparkle:
             return L10n.tr(
-                en: "Historical Sparkle Installation update package",
-                ja: "Sparkle Installation の過去のアップデートファイル",
-                zh: "Sparkle Installation 历史更新文件",
+                en: "Sparkle Installation update package",
+                ja: "Sparkle Installation のアップデートファイル",
+                zh: "Sparkle Installation 更新文件",
                 language: language
             )
         case .genericUpdater:
             return L10n.tr(
-                en: "Historical installer package directory created by an updater",
-                ja: "アップデータの過去インストーラパッケージディレクトリ",
-                zh: "更新器的历史安装包目录",
+                en: "Installer package directory created by an updater",
+                ja: "アップデータのインストーラパッケージディレクトリ",
+                zh: "更新器的安装包目录",
                 language: language
             )
         case .appSupportCache:
@@ -118,9 +118,9 @@ public enum ScanRuleKey: Codable, Equatable, Sendable {
             )
         case .logFile:
             return L10n.tr(
-                en: "Historical log file inside a logs directory",
-                ja: "ログディレクトリ内の過去のログファイル",
-                zh: "日志目录中的历史日志文件",
+                en: "Log file or log-only folder inside a logs directory",
+                ja: "ログディレクトリ内のログファイルまたはログ専用フォルダ",
+                zh: "日志目录中的日志文件或纯日志分组",
                 language: language
             )
         case .sandboxUpdater:
@@ -200,9 +200,9 @@ public enum ScanRuleKey: Codable, Equatable, Sendable {
             )
         case .logFile:
             return L10n.tr(
-                en: "Cannot be used to diagnose past issues once removed; recently written logs are preserved.",
-                ja: "削除すると過去の障害調査には使えなくなります。最近書き込まれたログは保持されます。",
-                zh: "删除后无法用于回查历史故障；近期写入的日志会保留。",
+                en: "Removed logs cannot help diagnose past issues. Recent logs require manual review; log-only folders may be grouped together.",
+                ja: "削除したログは過去の障害調査に使えません。最近のログは手動確認が必要です。ログ専用フォルダはまとめて表示します。",
+                zh: "删除后无法回查历史故障；近期日志需要手动确认，纯日志目录可能合并展示。",
                 language: language
             )
         case .sandboxUpdater:
@@ -302,6 +302,37 @@ public struct TreeStamp: Codable, Equatable, Sendable {
     public let newestModification: Date
 }
 
+public enum ScanAvailability: String, CaseIterable, Sendable {
+    case ready, recent, inUse, inspectionOnly
+    public func title(in language: AppLanguage) -> String {
+        switch self {
+        case .ready: return L10n.tr(en: "Historical content", ja: "過去のデータ", zh: "历史内容", language: language)
+        case .recent: return L10n.tr(en: "Recent · manual review", ja: "最近のデータ・要確認", zh: "近期内容 · 手动确认", language: language)
+        case .inUse: return L10n.tr(en: "In use · quit and rescan", ja: "使用中・終了後に再スキャン", zh: "正在使用 · 退出后重扫", language: language)
+        case .inspectionOnly: return L10n.tr(en: "Inspection only", ja: "確認専用", zh: "仅供检查", language: language)
+        }
+    }
+    public func explanation(in language: AppLanguage) -> String {
+        switch self {
+        case .ready: return ""
+        case .recent: return L10n.tr(en: "Recently modified; not recommended automatically. Check its purpose before selecting.", ja: "最近変更されたため自動推奨しません。用途を確認して選択してください。", zh: "近期修改，默认不选。请核对用途后手动选择。", language: language)
+        case .inUse: return L10n.tr(en: "The related app or updater is running. Save work, quit normally, then rescan. MacSlim will not force it to quit.", ja: "関連アプリまたは更新処理が実行中です。作業を保存して通常終了後に再スキャンしてください。強制終了は行いません。", zh: "关联应用或更新器正在运行。保存工作并正常退出后重新扫描；MacSlim 不会强制退出应用。", language: language)
+        case .inspectionOnly: return L10n.tr(en: "Installed app bundles are never changed, preserving their code signatures.", ja: "コード署名を保護するため、インストール済みアプリは変更しません。", zh: "为保护代码签名，不修改已安装应用包。", language: language)
+        }
+    }
+}
+
+public enum ScanNoticeKind: String, CaseIterable, Sendable {
+    case permission, protectedData, unreadable
+    public func title(in language: AppLanguage) -> String {
+        switch self {
+        case .permission: return L10n.tr(en: "Permission needed", ja: "権限が必要", zh: "权限不足", language: language)
+        case .protectedData: return L10n.tr(en: "Personal data preserved", ja: "個人データを保持", zh: "个人数据已保留", language: language)
+        case .unreadable: return L10n.tr(en: "Other read / safety notices", ja: "その他の読み取り・安全通知", zh: "其他读取或安全提示", language: language)
+        }
+    }
+}
+
 public struct ScanItem: Identifiable, Sendable {
     public let id = UUID()
     public let title: String
@@ -313,23 +344,25 @@ public struct ScanItem: Identifiable, Sendable {
     public var reason: String
     public var impactNote: String
     public let ruleKey: ScanRuleKey?
-    public let stamp: TreeStamp
+    public var stamp: TreeStamp
     public let ownerBundleIDs: [String]
     public let ownerAppPaths: [String]
     public let inspectionOnly: Bool
+    public let availability: ScanAvailability
     public var isSelected: Bool
     public var formattedSize: String { ByteFormatting.string(fromBytes: sizeBytes) }
 
     public init(title: String, appName: String, category: CleanupCategory, tier: CleanupTier,
                 path: String, reason: String, impactNote: String, stamp: TreeStamp,
                 ownerBundleIDs: [String] = [], ownerAppPaths: [String] = [], inspectionOnly: Bool = false,
-                ruleKey: ScanRuleKey? = nil) {
+                ruleKey: ScanRuleKey? = nil, availability: ScanAvailability? = nil) {
         self.title = title; self.appName = appName; self.category = category; self.tier = tier
         self.path = path; self.sizeBytes = stamp.allocatedBytes; self.reason = reason
         self.impactNote = impactNote; self.ruleKey = ruleKey; self.stamp = stamp
         self.ownerBundleIDs = ownerBundleIDs; self.ownerAppPaths = ownerAppPaths
-        self.inspectionOnly = inspectionOnly
-        self.isSelected = tier == .safe && !inspectionOnly
+        self.inspectionOnly = inspectionOnly || availability == .inUse || availability == .inspectionOnly
+        self.availability = availability ?? (inspectionOnly ? .inspectionOnly : .ready)
+        self.isSelected = tier == .safe && !self.inspectionOnly && self.availability != .recent
     }
 
     public func localizedReason(in language: AppLanguage) -> String {
@@ -337,7 +370,10 @@ public struct ScanItem: Identifiable, Sendable {
     }
 
     public func localizedImpact(in language: AppLanguage) -> String {
-        ruleKey?.impact(in: language) ?? impactNote
+        let explanation = availability.explanation(in: language)
+        let impact = ruleKey?.impact(in: language) ?? impactNote
+        if availability == .inUse || availability == .inspectionOnly { return explanation }
+        return explanation.isEmpty ? impact : explanation + " " + impact
     }
 }
 
@@ -345,6 +381,8 @@ public struct ScanReport: Sendable {
     public var items: [ScanItem] = []
     public var warnings: [String] = []
     public var canceled = false
+    public var noticeCounts: [ScanNoticeKind: Int] = [:]
+    public var noticeTotal: Int { noticeCounts.values.reduce(0, +) }
 }
 
 public enum CleanExecutionMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -403,9 +441,9 @@ public struct DiskUsageInfo: Sendable {
 
 public enum AppMetadata {
     public static let appName = "MacSlim"
-    public static let version = "1.1.1"
-    public static let buildNumber = 116
-    public static let defaultChannel = "stable"
+    public static let version = "1.2.0-beta.1"
+    public static let buildNumber = 117
+    public static let defaultChannel = "beta"
     public static let minSystemVersion = "13.0"
     public static let repositoryURL = "https://github.com/jayson-sheyue/mac-slim"
     public static let releasesPageURL = repositoryURL + "/releases"

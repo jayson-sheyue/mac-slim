@@ -4,7 +4,13 @@ import AppKit
 
 public enum SafetyError: LocalizedError {
     case refused(String)
-    public var errorDescription: String? { if case .refused(let reason) = self { return reason }; return nil }
+    case protectedData
+    public var errorDescription: String? {
+        switch self {
+        case .refused(let reason): return reason
+        case .protectedData: return L10n.tr(en: "Preserved because database, credential, or personal data signatures were detected", ja: "データベース、資格情報、または個人データの特徴を検出したため保持しました", zh: "包含数据库、凭据或个人数据特征，已保留")
+        }
+    }
 }
 
 public struct ScanEnvironment: Sendable {
@@ -16,11 +22,19 @@ public struct ScanEnvironment: Sendable {
             .map { FileSafety.canonicalPath($0) }
     }
     public var library: String { homeDirectory + "/Library" }
+    public var developerDownloadRoots: [String] {
+        [homeDirectory + "/.npm/_cacache", homeDirectory + "/.cache/pip", homeDirectory + "/.cache/node-gyp"]
+    }
     // App bundles are deliberately absent: version directories are inspection-only.
-    public var writableRoots: [String] { [library + "/Caches", library + "/Logs", library + "/Application Support", library + "/Containers"] }
+    public var writableRoots: [String] { [library + "/Caches", library + "/Logs", library + "/Application Support", library + "/Containers"] + developerDownloadRoots }
 }
 
 public enum FileSafety {
+    public static func isProtectedName(_ value: String) -> Bool {
+        let name = value.lowercased()
+        let protectedNames: Set<String> = ["cookies", "cookies-journal", "login data", "login data-journal", "bookmarks", "bookmarks.bak", "history", "passwords", "keychains", "documents", "drafts", "chats", "messages", "local storage", "indexeddb", "session storage", "sessions", "backups", "snapshots"]
+        return protectedNames.contains(name) || ["cookies-", "login data-", "bookmarks-"].contains(where: { name.hasPrefix($0) }) || [".sqlite", ".vscdb", ".keychain"].contains(where: { name.contains($0) }) || name.hasSuffix(".db") || name.contains(".db-")
+    }
     public static func canonicalPath(_ path: String) -> String {
         if let pointer = path.withCString({ realpath($0, nil) }) {
             defer { free(pointer) }
@@ -96,13 +110,8 @@ public enum FileSafety {
                 ))
             }
             let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-            let protectedNames: Set<String> = ["cookies", "cookies-journal", "login data", "login data-journal", "bookmarks", "bookmarks.bak", "history", "passwords", "keychains", "documents", "drafts", "chats", "messages", "local storage", "indexeddb", "session storage"]
-            if rejectProtectedData && (protectedNames.contains(name) || ["cookies-", "login data-", "bookmarks-"].contains(where: { name.hasPrefix($0) }) || [".sqlite", ".vscdb", ".keychain"].contains(where: { name.contains($0) }) || name.hasSuffix(".db") || name.contains(".db-")) {
-                throw SafetyError.refused(L10n.tr(
-                    en: "Preserved because database, credential, or personal data signatures were detected",
-                    ja: "データベース、資格情報、または個人データの特徴を検出したため保持しました",
-                    zh: "包含数据库、凭据或个人数据特征，已保留"
-                ))
+            if rejectProtectedData && isProtectedName(name) {
+                throw SafetyError.protectedData
             }
             let a = try fm.attributesOfItem(atPath: path)
             let type = a[.type] as? FileAttributeType
@@ -116,11 +125,11 @@ public enum FileSafety {
                 if includeContent {
                     let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
                     guard descriptor >= 0 else {
-                        throw SafetyError.refused(L10n.tr(
+                        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: L10n.tr(
                             en: "Could not safely read file contents",
                             ja: "ファイル内容を安全に読み取れませんでした",
                             zh: "无法安全读取文件内容"
-                        ))
+                        )])
                     }
                     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                     defer { try? handle.close() }

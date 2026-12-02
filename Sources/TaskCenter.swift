@@ -124,6 +124,8 @@ public final class AppStore: ObservableObject {
 
     @Published public var items: [ScanItem] = []
     @Published public var warnings: [String] = []
+    @Published public var noticeCounts: [ScanNoticeKind: Int] = [:]
+    @Published public var availabilityFilter: ScanAvailability?
     @Published public var history: [OperationRecord] = []
     @Published public var recoveryEntries: [RecoveryEntry] = []
     @Published public var isScanning = false
@@ -146,6 +148,9 @@ public final class AppStore: ObservableObject {
             let criteriaChanged = oldValue.minCacheSizeMB != config.minCacheSizeMB || oldValue.minimumAgeDays != config.minimumAgeDays
             if criteriaChanged && !isBusy {
                 items = []
+                noticeCounts = [:]
+                scanWarnings = []
+                warnings = hasCleanerError ? [Self.cleanerUnavailableWarning(in: config.language)] : []
                 phaseState = .settingsChanged
                 phase = phaseState.localized(in: config.language)
             } else if oldValue.language != config.language {
@@ -174,9 +179,14 @@ public final class AppStore: ObservableObject {
     public var selectedItems: [ScanItem] { items.filter { $0.isSelected && !$0.inspectionOnly } }
     public var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.sizeBytes } }
     public var canClean: Bool { cleaner != nil && !isBusy && !selectedItems.isEmpty }
+    public var discoveredBytes: Int64 { items.reduce(0) { $0 + $1.sizeBytes } }
+    public var cleanableBytes: Int64 { items.filter { !$0.inspectionOnly }.reduce(0) { $0 + $1.sizeBytes } }
+    public var inUseBytes: Int64 { items.filter { $0.availability == .inUse }.reduce(0) { $0 + $1.sizeBytes } }
+    public var noticeTotal: Int { max(noticeCounts.values.reduce(0, +), warnings.count) }
     public var filteredItems: [ScanItem] {
         items.filter { item in
             (selectedCategory == nil || selectedCategory == item.category) &&
+            (availabilityFilter == nil || availabilityFilter == item.availability) &&
             (searchText.isEmpty || [item.title, item.appName, item.path].contains { $0.localizedCaseInsensitiveContains(searchText) })
         }
     }
@@ -268,6 +278,7 @@ public final class AppStore: ObservableObject {
     public func startScan() {
         guard !isBusy else { return }
         isScanning = true; isStopping = false
+        availabilityFilter = nil
         phaseState = .preparingScan
         phase = phaseState.localized(in: config.language)
         lastResults = []
@@ -293,13 +304,14 @@ public final class AppStore: ObservableObject {
             }
             self.items = localizedItems
             self.scanWarnings = report.warnings
+            self.noticeCounts = report.noticeCounts
             self.warnings = (self.hasCleanerError ? [Self.cleanerUnavailableWarning(in: lang)] : []) + report.warnings
             self.scanTask = nil; self.isScanning = false; self.isStopping = false
             let cleanable = report.items.filter { !$0.inspectionOnly }.count
             self.phaseState = .scanFinished(
                 cleanable: cleanable,
                 inspectOnly: report.items.count - cleanable,
-                warnings: report.warnings.count,
+                warnings: report.noticeTotal,
                 canceled: report.canceled
             )
             self.phase = self.phaseState.localized(in: lang)
@@ -379,7 +391,10 @@ public final class AppStore: ObservableObject {
     }
     public func selectRecommended() {
         guard !isBusy else { return }
-        for i in items.indices { items[i].isSelected = items[i].tier == .safe && !items[i].inspectionOnly }
+        let visibleIDs = Set(filteredItems.map(\.id))
+        for i in items.indices where visibleIDs.contains(items[i].id) {
+            items[i].isSelected = items[i].tier == .safe && !items[i].inspectionOnly && items[i].availability != .recent
+        }
     }
     public func selectAllCleanable() {
         guard !isBusy else { return }

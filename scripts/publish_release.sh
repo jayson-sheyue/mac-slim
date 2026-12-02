@@ -20,6 +20,11 @@ fi
 [[ "$(git rev-parse origin/main)" == "${COMMIT}" ]] || { print -u2 "Push the release source to origin/main first"; exit 1; }
 REMOTE_COMMIT="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
 [[ "${REMOTE_COMMIT}" == "${COMMIT}" ]] || { print -u2 "Remote main changed; inspect it before releasing"; exit 1; }
+# Maintainers can supply their reviewed secret scanner without making it an app
+# runtime or CI dependency. Check both source and the final build before upload.
+if [[ -n "${MACSLIM_SECRET_GUARD:-}" ]]; then
+    python3 "${MACSLIM_SECRET_GUARD}" --include-build-dirs "${PROJECT_DIR}"
+fi
 # Require a successful CI run for this exact commit; never infer success from another revision.
 CI_RUNS="$(gh run list -R "${REPO}" --commit "${COMMIT}" --workflow ci.yml --json status,conclusion --limit 10)"
 CI_RUNS_JSON="${CI_RUNS}" python3 - <<'PY'
@@ -35,6 +40,9 @@ if gh release view "${TAG}" -R "${REPO}" >/dev/null 2>&1; then
     print "Resuming the existing draft assets without rebuilding"
 fi
 if [[ "${RESUME}" == false ]]; then ./scripts/build_dmg.sh; fi
+if [[ -n "${MACSLIM_SECRET_GUARD:-}" ]]; then
+    python3 "${MACSLIM_SECRET_GUARD}" --include-build-dirs "${PROJECT_DIR}"
+fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/macslim-publish.XXXXXX")"
 trap 'rm -rf "${WORK}"' EXIT
 /usr/bin/swiftc -swift-version 6 -warnings-as-errors -module-cache-path "${PROJECT_DIR}/.build/module-cache" -target "$(uname -m)-apple-macosx13.0" -parse-as-library scripts/app_lifecycle.swift -o "${WORK}/app_lifecycle"

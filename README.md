@@ -4,7 +4,17 @@ English · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
 A native macOS cleanup utility that helps you inspect and remove leftover installer packages from app updates, accumulated caches, and historical logs. Built for macOS 13 and later as a Universal binary for Apple Silicon and Intel; see the [Testing Documentation](docs/testing.md) for verified environments.
 
-> This document corresponds to the **1.1.1 stable release**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
+> This document corresponds to **1.2.0-beta.1 (prerelease)**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
+
+## Find large usage, then confirm what to remove
+
+Scan results now include recent and in-use content, ordered largest first. The header separates **listed usage**, **reviewable cleanup**, and **in-use usage**. These totals exclude unreadable and protected data and are not a full-disk inventory or a promise of reclaimable space.
+
+- Recent content is visible but never automatically recommended. Review its path and impact before selecting it.
+- In-use items show their size with a lock. Save work, quit the related app normally, wait for its updater to finish, then rescan; these rows cannot be selected.
+- Mixed cache trees are split into smaller folders when possible, so a new marker or a protected database does not hide separate old assets. Pure log folders group small files above the size threshold. Modern renderer caches and deeper browser profile cache layouts are included.
+- Filter by state, search app/path, and select items. The final review lists each path, size, and impact before any cleanup. Trash and recovery remain the default.
+- Notices have full counts by permission, personal-data protection, and other read/safety reasons; only the first 100 detail messages are retained. Selectable items receive full byte fingerprints; in-use rows use metadata only and stay locked. Large scans can take several minutes and can be stopped.
 
 [Installation & Build Guide](#installation--usage) · [Specific Scan Rules](#specific-scan-rules)
 
@@ -20,7 +30,7 @@ Common disk growth can be understood through six everyday scenarios below, along
 
 While you are busy, the housekeeper brings in a new TV in its foam-lined shipping box to replace the old one, so you don't have to stand around waiting. However, if an update is interrupted, retried, or fails to clean up after itself, the shipping box and unpacked staging copy may stay sitting in the corner.
 
-App updaters such as ShipIt, Sparkle, and others also download, unpack, and stage installer packages. **MacSlim primarily looks for these historical shipping boxes**: it inspects directory structures and modification times first, then checks whether the associated app or updater process is running. Recent files and active items are kept. Just having "update" in a folder name does not mean it can be thrown away immediately.
+App updaters such as ShipIt, Sparkle, and others also download, unpack, and stage installer packages. **MacSlim primarily looks for these shipping boxes**: it inspects directory structures and modification times first, then checks whether the associated app or updater process is running. Recent packages require manual review; active items remain locked. Just having "update" in a folder name does not mean it can be thrown away immediately.
 
 ### 2. Legacy Framework Versions: The New Chair Is Here, But Someone Might Still Be Sitting in the Old One
 
@@ -50,7 +60,7 @@ MacSlim lists historical caches in standard locations for pip, Homebrew, and nod
 
 Apps write logs during normal operation and crashes so developers have clues when diagnosing issues. Right after a failure, these records are essential; over months of accumulation, they can take up substantial space.
 
-MacSlim identifies historical log files while keeping recently modified ones. If you are actively troubleshooting an issue, keep the logs you need to share with developers first; **an old log is not automatically a useless log**.
+MacSlim identifies historical log files and groups log-only folders; recent logs require manual review. If you are actively troubleshooting an issue, keep the logs you need to share with developers first; **an old log is not automatically a useless log**.
 
 ## Why Don't App Developers Just Clean Everything Up Automatically?
 
@@ -93,21 +103,21 @@ Clicking **Stop** halts subsequent items and waits for the in-flight file operat
 
 ## Specific Scan Rules
 
-Detection rules rely on directory structure, app Bundle IDs, and file timestamps rather than targeting only a fixed list of brands. By default, files modified within the last 14 days are preserved, and caches whose purpose cannot be verified are left unselected.
+Detection rules rely on directory structure, app Bundle IDs, and file timestamps rather than targeting only a fixed list of brands. The default recent-content boundary is 14 days: recent content is shown for manual review, with no automatic recommendation. Unknown caches remain unselected.
 
 <details>
 <summary>View scanned directories, detection rules, and default behavior</summary>
 
 | Category | Detection Basis | Default Behavior |
 | --- | --- | --- |
-| Electron update leftovers | `~/Library/Caches/*.ShipIt/update.*` for apps using the ShipIt updater layout | Recommended for stale directories; skipped if the associated app or an updater process inside the directory is running |
+| Electron update leftovers | `~/Library/Caches/*.ShipIt/update.*` for apps using the ShipIt updater layout | Historical items may be recommended; recent packages require review; active packages show locked usage |
 | Sparkle update leftovers | `org.sparkle-project.Sparkle/Installation/*` inside cache directories | Recommended for stale installer packages |
 | Other updaters | Sandbox `Data/Library/Global/UpdatePackages/*`, `LarkShell/update/*`, `GoogleUpdater/crx_cache/*` | Unselected by default; verify sub-item purpose first—directory name alone does not prove it is safe to delete |
 | Application caches | `~/Library/Caches/<App>/*`, plus explicit `Cache` / `Caches` / `Code Cache` / `GPUCache` / `CacheStorage` folders under Application Support | Unselected by default for manual review; not everything placed under `Caches` can be rebuilt without cost |
 | Browser offline assets | `Service Worker/CacheStorage` in Chrome and other Chromium-based apps | Manual review required; cleaning may remove offline assets and require re-fetching over the network |
-| Historical logs | `.log`, rotated logs, `.ips`, and `.crash` files under `~/Library/Logs` and app `logs` / `log` directories | Recommended for stale files while preserving recently modified logs |
-| Dev-tool download caches | Standard cache locations for `pip`, `Homebrew`, and `node-gyp` | Manual review required; future installs or builds may need to re-download packages |
-| Playwright historical browsers | Reads `.links` and each package's `browsers.json` to check all registered versions and platform overrides | Lists only unreferenced stale browser builds, unselected by default; keeps all builds if reference metadata is missing or corrupted. Re-verified before execution |
+| Historical logs | `.log`, rotated logs, `.ips`, and `.crash` files under `~/Library/Logs` and app `logs` / `log` directories | Historical files may be recommended; recent files and grouped log-only folders require review |
+| Dev-tool download caches | Standard `Library/Caches` locations for pip, Homebrew and node-gyp, plus `~/.npm/_cacache`, `~/.cache/pip`, `~/.cache/node-gyp` | Manual review required; future installs or builds may need downloads. Credentials, project environments and source directories remain outside these exact roots |
+| Playwright historical browsers | Reads `.links` and each package's `browsers.json` to check all registered versions and platform overrides | Lists unreferenced browser builds for review; keeps all builds if reference metadata is missing or corrupted. Re-verified before execution |
 | Legacy app framework versions | `.app/Contents/Frameworks/*.framework/Versions` in app directories, listing only numeric versions older than a valid `Current` target | **Inspection only; never deleted by MacSlim** |
 
 Scanning discovers applications in `/Applications`, `~/Applications`, and bounded subdirectories, correlating running state by app name and Bundle ID. Structural searches under Application Support have a fixed depth limit and never recursively walk your entire home directory.
@@ -120,7 +130,7 @@ Scanning discovers applications in `/Applications`, `~/Applications`, and bounde
 - Cursor database rebuilding, chat history deletion, and dormant app uninstallation are no longer provided. MacSlim will never delete an application or its container simply because it has not been opened for a long time.
 - If update leftovers or cache candidates contain personal data signatures—such as Cookies, Login Data, Bookmarks, passwords/keychains, or databases—they are preserved with a warning. MacSlim does not scan user `Documents`, chat storage, or draft folders. However, because it cannot infer every custom file format used by third-party apps, unknown caches still require manual inspection.
 - Never cleans Playwright browsers that are currently running or still referenced by registered packages; Playwright-Go runtimes and installations whose references cannot be verified are preserved. Do not clean browser versions depended on by unregistered packages or custom browser paths.
-- Does not promise "100% zero side effects" for any third-party application or future app update. App upgrades may change how directories are used; recently modified items, symlink redirects, cross-volume paths, and items that change after scanning are skipped.
+- Does not promise "100% zero side effects" for any third-party application or future app update. App upgrades may change how directories are used; recent items require explicit review, while symlink redirects, cross-volume paths, and items that change after scanning are skipped.
 
 ## Settings, Updates & Recovery Data
 

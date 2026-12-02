@@ -10,3 +10,15 @@ dist/
 *.xcodeproj/xcuserdata/
 
 __pycache__/
+.env*
+!.env.example
+*credentials*.json
+client_secret*.json
+*state*.json
+cookies*.json
+.adk/
+*.db
+*.pem
+*.p12
+*.jks
+*.keystore
