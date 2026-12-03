@@ -536,7 +536,7 @@ struct MacSlimTests {
                 check(true, "Production updater refuses local-file source")
             } else { check(false, "Production updater refuses local-file source") }
             for m in [manifest(minOS: "invalid"), manifest(minOS: "99.0"), manifest(arch: [])] {
-                if case .incompatibleSystem = UpdateEvaluator.evaluate(manifest: m, currentOSVersion: "15.0.0", currentArch: "arm64") { check(true, "Incompatible or malformed platform rejected") }
+                if case .incompatibleSystem = UpdateEvaluator.evaluate(manifest: m, currentVersion: "1.1.1", currentOSVersion: "15.0.0", currentArch: "arm64") { check(true, "Incompatible or malformed platform rejected") }
                 else { check(false, "Incompatible or malformed platform rejected") }
             }
             if case .channelFilteredOut = UpdateEvaluator.evaluate(manifest: manifest(channel: "beta", version: "1.2.0-beta.1"), currentVersion: "1.1.1", preferredChannel: "stable") { check(true, "Stable channel excludes beta") }
