@@ -4,19 +4,42 @@ English · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
 A native macOS cleanup utility that helps you inspect and remove leftover installer packages from app updates, accumulated caches, and historical logs. Built for macOS 13 and later as a Universal binary for Apple Silicon and Intel; see the [Testing Documentation](docs/testing.md) for verified environments.
 
-> This document corresponds to **1.2.0 (stable)**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
+> This document corresponds to **1.3.0-beta.1 (prerelease)**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
 
 ## Find large usage, then confirm what to remove
 
 Scan results now include recent and in-use content, ordered largest first. The header separates **listed usage**, **reviewable cleanup**, and **in-use usage**. These totals exclude unreadable and protected data and are not a full-disk inventory or a promise of reclaimable space.
 
 - Recent content is visible but never automatically recommended. Review its path and impact before selecting it.
+- **New in 1.3.0-beta.1:** **Quit Related Apps and Rescan…** covers in-use items in the current filter. It lists the exact apps and asks you to save work before sending normal quit requests, waits up to 20 seconds, then rescans. Refused exits, surviving helpers, and background-only usage stay protected by the scan; no force quit or automatic cleanup. **Stop** cancels waiting and the follow-up scan, but cannot undo requests already sent.
 - In-use items show their size with a lock. Save work, quit the related app normally, wait for its updater to finish, then rescan; these rows cannot be selected.
 - Mixed cache trees are split into smaller folders when possible, so a new marker or a protected database does not hide separate old assets. Pure log folders group small files above the size threshold. Modern renderer caches and deeper browser profile cache layouts are included.
 - Filter by state, search app/path, and select items. The final review lists each path, size, and impact before any cleanup. Trash and recovery remain the default.
 - Notices have full counts by permission, personal-data protection, and other read/safety reasons; only the first 100 detail messages are retained. Selectable items receive full byte fingerprints; in-use rows use metadata only and stay locked. Large scans can take several minutes and can be stopped.
 
+Source UI preview on macOS 15.7.7, using synthetic files and a simulated quit client (one app exits, one remains running; demo wait shortened to 3 seconds). These are captured UI states, not a recording of real third-party apps.
+
+![Save-work confirmation](docs/images/quit-rescan/en-confirm.png)
+
+![Captured quit-and-rescan sequence](docs/images/quit-rescan/en-flow.gif)
+
 [Installation & Build Guide](#installation--usage) · [Specific Scan Rules](#specific-scan-rules)
+
+## Space Review — new in 1.3.0-beta.1
+
+Open **Space Review** in the sidebar, click **Scan**, then switch between **Large Files**, **Large Folders**, and **Applications**. Each list is sorted by estimated local allocated size, with 100 MB / 500 MB / 1 GB filters and name/path search. All entries start unselected. **Preview** uses native Quick Look without autoplay; **Show in Finder** locates the item. **Inspect Folder** narrows the personal-file scan.
+
+Personal scans cover visible folders in the user's home, excluding Library, Applications and hidden home roots. You can choose a narrower home folder. Hidden content within a visible folder contributes to its size but is not listed separately. Symlinks are not followed; known cloud locations and detected iCloud content remain protected. Special libraries and standard home folders are inspection-only. External volumes and arbitrary system locations are outside this first version. Unknown synchronization tools can still propagate a manual deletion; inspect the confirmation carefully.
+
+Select personal files/folders yourself and review their paths before **Move to Trash**. Nested selections are merged. Applications cannot join that batch: **Review App Removal…** separately confirms one whole bundle, keeping settings, documents and other app data; external helpers remain installed. Prefer a vendor uninstaller where available. Apple apps, MacSlim and running apps/helpers remain protected. TMP/TEMP names are hints only, never automatic cleanup rules; modification dates are not evidence that something is unused.
+
+Removal rechecks metadata and visible open-file handles, records recovery intent, and uses Trash only. Open, changed, incomplete, redirected or unverifiable items are skipped. Restore from **History** before emptying Trash. This does not promise exact space savings: APFS clones, hard links, snapshots and overlapping directory rankings affect estimates. Each category retains its largest 500 inspected entries; traversal limits and partial scans are reported.
+
+Captured from the tested UI on macOS 15.7.7 using generated WAV files, a synthetic app bundle and an isolated Trash. The GIF is a four-state screenshot sequence, not a recording of real user data.
+
+![Space Review: files](docs/images/space-review/en-files.png)
+
+![Files, folders, apps, and separate app confirmation](docs/images/space-review/en-flow.gif)
 
 ## Why Do Apps Keep Growing? Think of Your Disk as an Apartment
 
@@ -127,8 +150,8 @@ Scanning discovers applications in `/Applications`, `~/Applications`, and bounde
 ## Data & Code-Signing Boundaries
 
 - Never modifies installed `.app` bundles, never strips binary architectures, and never re-signs third-party applications. Whether an older framework version can be removed safely depends on how the app is packaged, signed, and launched; not being pointed to by `Current` is not sufficient proof that it is safe to delete. Use the application's official updater or reinstall instead.
-- Cursor database rebuilding, chat history deletion, and dormant app uninstallation are no longer provided. MacSlim will never delete an application or its container simply because it has not been opened for a long time.
-- If update leftovers or cache candidates contain personal data signatures—such as Cookies, Login Data, Bookmarks, passwords/keychains, or databases—they are preserved with a warning. MacSlim does not scan user `Documents`, chat storage, or draft folders. However, because it cannot infer every custom file format used by third-party apps, unknown caches still require manual inspection.
+- Cursor database rebuilding, chat history deletion, and automatic dormant-app removal are not provided; Space Review supports separately confirmed app-bundle removal. MacSlim will never delete an application or its container simply because it has not been opened for a long time.
+- If update leftovers or cache candidates contain personal data signatures—such as Cookies, Login Data, Bookmarks, passwords/keychains, or databases—they are preserved with a warning. The cache scanner does not scan user `Documents`, chat storage, or draft folders. The separate Space Review inventories personal files only for manual confirmation. However, because it cannot infer every custom file format used by third-party apps, unknown caches still require manual inspection.
 - Never cleans Playwright browsers that are currently running or still referenced by registered packages; Playwright-Go runtimes and installations whose references cannot be verified are preserved. Do not clean browser versions depended on by unregistered packages or custom browser paths.
 - Does not promise "100% zero side effects" for any third-party application or future app update. App upgrades may change how directories are used; recent items require explicit review, while symlink redirects, cross-volume paths, and items that change after scanning are skipped.
 

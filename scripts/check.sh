@@ -18,8 +18,10 @@ echo "==> [Check 1/2] Static typecheck across all Swift sources..."
     "${PROJECT_DIR}/Sources/UpdateManager.swift" \
     "${PROJECT_DIR}/Sources/ScannerEngine.swift" \
     "${PROJECT_DIR}/Sources/CleanerEngine.swift" \
+    "${PROJECT_DIR}/Sources/SpaceInventory.swift" \
     "${PROJECT_DIR}/Sources/TaskCenter.swift" \
     "${PROJECT_DIR}/Sources/MainView.swift" \
+    "${PROJECT_DIR}/Sources/SpaceView.swift" \
     "${PROJECT_DIR}/Sources/MacSlimApp.swift"
 
 echo "==> [Check 2/2] Running isolated unit & integration test suite..."
@@ -30,8 +32,10 @@ echo "==> [Check 2/2] Running isolated unit & integration test suite..."
     "${PROJECT_DIR}/Sources/UpdateManager.swift" \
     "${PROJECT_DIR}/Sources/ScannerEngine.swift" \
     "${PROJECT_DIR}/Sources/CleanerEngine.swift" \
+    "${PROJECT_DIR}/Sources/SpaceInventory.swift" \
     "${PROJECT_DIR}/Sources/TaskCenter.swift" \
     "${PROJECT_DIR}/Tests/run_tests.swift" \
+    "${PROJECT_DIR}/Tests/inventory_tests.swift" \
     -o "${TEST_BIN}"
 
 "${TEST_BIN}"

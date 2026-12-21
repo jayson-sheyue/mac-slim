@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 VERSION="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION")"
-BUILD_NUMBER="118"
+BUILD_NUMBER="119"
 SOURCE_COMMIT="$(git -C "${PROJECT_DIR}" rev-parse HEAD)"
 CHANNEL="stable"
 if [[ "${VERSION}" == *-* ]]; then CHANNEL="beta"; fi
@@ -39,7 +39,7 @@ cat > "${DIST_DIR}/release-manifest.json" << EOF
   "dmgUrl": "https://github.com/${REPO_SLUG}/releases/download/v${VERSION}/${DMG_NAME}",
   "sha256": "${SHA256_HASH}",
   "sizeBytes": ${SIZE_BYTES},
-  "releaseNotes": "MacSlim v${VERSION}: Native English, Japanese (日本語), and Simplified Chinese (中文) interface support (defaulting to English on first launch, switchable anytime without resetting scan results); trilingual README documentation; structural detection of update leftovers, caches, and logs with pre-execution verification, Trash recovery, and Playwright reference protection."
+  "releaseNotes": "MacSlim v${VERSION}: Review large files, folders, and app sizes with native previews, Finder reveal, manual Trash recovery and separate app-removal confirmation; gracefully quit related apps and rescan without force termination. Personal files start unselected and TMP names remain informational."
 }
 EOF
 

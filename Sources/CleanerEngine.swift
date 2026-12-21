@@ -229,7 +229,14 @@ public struct CleanerEngine: Sendable {
         // System trash can reside in .Trashes/<uid> on another volume. This version only cleans home-volume data.
         try FileSafety.validate(trash, roots: trashRoots)
         let current = try FileSafety.stamp(trash)
-        guard current == entry.stamp, try FileSafety.tree(trash, includeContent: entry.tree.contentFingerprint != nil) == entry.tree else {
+        let recoveryTree: TreeStamp
+        if entry.inventoryKind != nil {
+            var inspector = InventoryTree()
+            let node = try inspector.inspect(trash)
+            guard node.complete, !node.cloud else { throw SafetyError.refused(InventoryRestriction.incomplete.title(L10n.current)) }
+            recoveryTree = node.stamp
+        } else { recoveryTree = try FileSafety.tree(trash, includeContent: entry.tree.contentFingerprint != nil) }
+        guard current == entry.stamp, recoveryTree == entry.tree else {
             throw SafetyError.refused(L10n.tr(
                 en: "Trashed item has changed; automatic restore was stopped",
                 ja: "ゴミ箱内の項目が変更されているため、自動復元を停止しました",
@@ -251,7 +258,13 @@ public struct CleanerEngine: Sendable {
                 zh: "原父目录已不存在，请从废纸篓手动恢复"
             ))
         }
-        try FileSafety.validate(entry.originalPath, roots: environment.writableRoots) // validates missing target's parent below
+        if let kind = entry.inventoryKind, let root = entry.inventoryRoot {
+            let item = InventoryItem(path: entry.originalPath, root: root, kind: kind, stamp: entry.tree,
+                                     bundleID: entry.ownerBundleIDs.first, restriction: nil)
+            try InventoryPolicy.validate(item, environment: environment, readingBundleAt: trash)
+        } else {
+            try FileSafety.validate(entry.originalPath, roots: environment.writableRoots)
+        }
         guard !activity().isBusy(path: entry.originalPath, bundleIDs: entry.ownerBundleIDs, appPaths: entry.ownerAppPaths) else {
             throw SafetyError.refused(L10n.tr(
                 en: "Associated application is running or process state is unknown; please quit it and try again",

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 VERSION="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION")"
-BUILD_NUMBER="118"
+BUILD_NUMBER="119"
 SOURCE_COMMIT="$(git -C "${PROJECT_DIR}" rev-parse HEAD)"
 BUILD_DIR="${PROJECT_DIR}/build"
 DIST_DIR="${PROJECT_DIR}/dist"
@@ -54,8 +54,10 @@ SOURCES=(
     "${PROJECT_DIR}/Sources/UpdateManager.swift"
     "${PROJECT_DIR}/Sources/ScannerEngine.swift"
     "${PROJECT_DIR}/Sources/CleanerEngine.swift"
+    "${PROJECT_DIR}/Sources/SpaceInventory.swift"
     "${PROJECT_DIR}/Sources/TaskCenter.swift"
     "${PROJECT_DIR}/Sources/MainView.swift"
+    "${PROJECT_DIR}/Sources/SpaceView.swift"
     "${PROJECT_DIR}/Sources/MacSlimApp.swift"
 )
 

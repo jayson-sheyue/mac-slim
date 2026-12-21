@@ -54,11 +54,15 @@ public struct MainView: View {
                     ForEach(CleanupCategory.allCases) { category in
                         filterRow(category.title(in: lang), icon: category.iconName, category: category)
                     }
+                    Divider().padding(.vertical, 6)
+                    Button { store.showInventory = true } label: {
+                        Label(L10n.tr(en: "Space Review", ja: "容量ランキング", zh: "空间排行", language: lang), systemImage: "chart.bar.xaxis")
+                    }.buttonStyle(.plain).padding(10).disabled(store.isBusy)
                     Spacer()
                     Text(L10n.tr(
-                        en: "Installed apps are never modified. Items with detected personal data are preserved; review unknown items first.",
-                        ja: "インストール済みアプリは変更しません。個人データの特徴を含む項目は保持されます。未知の項目は先に確認してください。",
-                        zh: "不修改已安装应用。含已识别个人数据的项目会保留；未知内容请先检查。",
+                        en: "Cache cleanup preserves personal data and app contents. Space Review requires separate confirmation for personal files and app removal.",
+                        ja: "キャッシュ整理では個人データとアプリ内容を保持。容量ランキングでは個人ファイルとアプリ削除を別途確認します。",
+                        zh: "缓存清理保留个人数据和应用内容。空间排行中的个人文件整理、应用移除均需另行确认。",
                         language: lang
                     )).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let disk = store.diskUsage {
@@ -91,6 +95,18 @@ public struct MainView: View {
                                 Text(state.title(in: lang)).tag(Optional(state))
                             }
                         }.pickerStyle(.menu).padding(.horizontal, 12).padding(.top, 8)
+                        if store.hasInUseFilteredItems {
+                            HStack {
+                                Button(L10n.tr(en: "Quit Related Apps and Rescan…", ja: "関連アプリを終了して再スキャン…", zh: "退出关联应用并重新扫描…", language: lang)) {
+                                    store.prepareQuitAndRescan()
+                                }.disabled(store.isBusy)
+                                Spacer(minLength: 0)
+                            }.padding(.horizontal, 12).padding(.top, 8)
+                        }
+                        if let outcome = store.quitOutcome, !outcome.canceled {
+                            Text(quitOutcomeMessage(outcome)).font(.caption).foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 6)
+                        }
                     }
                     HStack(spacing: 8) {
                         TextField(L10n.tr(
@@ -199,7 +215,7 @@ public struct MainView: View {
                         zh: "已选 \(store.selectedItems.count) 项 · 约 \(ByteFormatting.string(fromBytes: store.selectedBytes))",
                         language: lang
                     )).font(.callout)
-                    if store.isScanning || store.isCleaning {
+                    if store.isScanning || store.isCleaning || store.isQuittingApps {
                         Button(store.isStopping
                             ? L10n.tr(en: "Stopping…", ja: "停止中…", zh: "正在停止…", language: lang)
                             : L10n.tr(en: "Stop", ja: "停止", zh: "停止", language: lang)
@@ -215,6 +231,7 @@ public struct MainView: View {
         .sheet(isPresented: $store.showHistory) { historyView }
         .sheet(isPresented: $store.showSettings) { settingsView }
         .sheet(isPresented: $store.showUpdate) { UpdateView(store: store) }
+        .sheet(isPresented: $store.showInventory) { SpaceView(store: store) }
         .sheet(isPresented: $showWarnings) {
             VStack(alignment: .leading) {
                 Text(L10n.tr(
@@ -241,6 +258,56 @@ public struct MainView: View {
             }.padding(20).frame(width: 600, height: 430)
         }
         .sheet(isPresented: $confirmClean) { confirmationView }
+        .sheet(item: Binding(get: { store.quitPlan }, set: { if $0 == nil { store.cancelQuitAndRescan() } })) { plan in
+            quitConfirmationView(plan)
+        }
+    }
+    private func quitOutcomeMessage(_ outcome: QuitAndRescanOutcome) -> String {
+        if !outcome.remainingNames.isEmpty {
+            let names = outcome.remainingNames.joined(separator: ", ")
+            return L10n.tr(en: "Not confirmed exited: \(names). Items still in use remain locked after rescan.",
+                ja: "終了未確認: \(names)。再スキャン後も使用中の項目はロックされます。",
+                zh: "尚未确认退出：\(names)。重扫后仍在使用的项目继续锁定。", language: lang)
+        }
+        return outcome.requestedCount == 0
+            ? L10n.tr(en: "No related foreground apps could be requested to quit. Rescan checks background usage; active items remain locked.",
+                ja: "通常終了を要求できる関連アプリはありません。再スキャンでバックグラウンドの使用状況を確認し、使用中の項目は保護します。",
+                zh: "未找到可请求正常退出的关联应用。重扫会检查后台占用，使用中项目继续锁定。", language: lang)
+            : L10n.tr(en: "Quit requests finished. Rescan checks usage again; cleanup still requires your review.",
+                ja: "終了要求が完了しました。再スキャンで使用状況を確認します。整理には別途確認が必要です。",
+                zh: "退出请求已结束，重扫会重新核对占用；清理仍需你另行确认。", language: lang)
+    }
+    private func quitConfirmationView(_ plan: QuitAndRescanPlan) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.tr(en: "Save Your Work First", ja: "先に作業を保存してください", zh: "请先保存工作", language: lang)).font(.title3.weight(.semibold))
+            Text(L10n.tr(en: "For \(plan.itemCount) in-use item(s) in the current filter, request the apps below to quit normally. Save documents and finish uploads, syncs, builds, and updates first. Respond to any save prompts in those apps.",
+                ja: "現在の絞り込みにある使用中の \(plan.itemCount) 項目に関連する、下記アプリの通常終了を要求します。文書を保存し、アップロード・同期・ビルド・更新の完了を待ってください。各アプリの保存確認に対応してください。",
+                zh: "将请求下列应用正常退出，范围为当前筛选中的 \(plan.itemCount) 个使用中项目。请先保存文档，并等待上传、同步、构建及更新结束；随后处理应用自身的保存提示。", language: lang)).font(.callout)
+            if plan.applications.isEmpty {
+                Text(L10n.tr(en: "No related foreground apps can be quit here. Background services and updaters will be left running; you can rescan their usage.",
+                    ja: "ここから終了できる関連アプリはありません。バックグラウンドサービスや更新処理は停止せず、使用状況のみ再スキャンします。",
+                    zh: "没有可在此正常退出的关联应用。后台服务和更新器会保持运行，可以重新扫描其占用。", language: lang)).foregroundColor(.secondary)
+            } else {
+                List(plan.applications) { app in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name).font(.headline)
+                        Text(app.path).font(.caption).foregroundColor(.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+            Text(L10n.tr(en: "Waits up to 20 seconds, then rescans. Apps that refuse to quit and background processes are never forced to stop. Items still in use stay locked. Nothing is deleted by this action.",
+                ja: "最大20秒待機して再スキャンします。終了を拒否するアプリやバックグラウンドプロセスは強制停止しません。使用中の項目はロックを維持し、この操作では削除しません。",
+                zh: "最多等待 20 秒后重扫。应用拒绝退出或后台进程仍在运行时，不会强制结束；仍在使用的项目保持锁定。此操作不会删除文件。", language: lang)).font(.callout)
+            HStack {
+                Button(L10n.tr(en: "Cancel", ja: "キャンセル", zh: "取消", language: lang), role: .cancel) { store.cancelQuitAndRescan() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(plan.applications.isEmpty
+                    ? L10n.tr(en: "Rescan Only", ja: "再スキャンのみ", zh: "仅重新扫描", language: lang)
+                    : L10n.tr(en: "Work Saved — Quit and Rescan", ja: "保存済み・終了して再スキャン", zh: "已保存，退出并重扫", language: lang)) {
+                    store.confirmQuitAndRescan()
+                }.buttonStyle(.borderedProminent).disabled(store.quitPlan == nil)
+            }
+        }.padding(20).frame(width: 560, height: 440)
     }
     private func spaceSummary(_ title: String, bytes: Int64) -> some View {
         VStack(alignment: .leading, spacing: 3) {

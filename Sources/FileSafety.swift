@@ -213,10 +213,10 @@ public struct ActivitySnapshot: Sendable {
 
 public enum ProcessRunner {
     // Read output concurrently; waiting before draining pipes can deadlock on large output.
-    public static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 10) -> (status: Int32, output: String) {
+    public static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 10, includingErrors: Bool = false) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
-        let pipe = Pipe(); process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
+        let pipe = Pipe(); process.standardOutput = pipe; process.standardError = includingErrors ? pipe : FileHandle.nullDevice
         do { try process.run() } catch { return (-1, "") }
         let group = DispatchGroup()
         let box = OutputBox()

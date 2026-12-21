@@ -1,6 +1,27 @@
 import Foundation
 import CryptoKit
 
+final class QuitActivityBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var snapshot = ActivitySnapshot()
+    func read() -> ActivitySnapshot { lock.lock(); defer { lock.unlock() }; return snapshot }
+    func write(_ value: ActivitySnapshot) { lock.lock(); defer { lock.unlock() }; snapshot = value }
+}
+
+@MainActor
+final class TestQuitClient: ApplicationQuitClient {
+    var apps: [QuitApplication] = []
+    var running: Set<Int32> = []
+    var requests: [QuitApplication] = []
+    var onRequest: ((QuitApplication) -> Bool)?
+    func applications() -> [QuitApplication] { apps }
+    func requestQuit(_ app: QuitApplication) -> Bool {
+        requests.append(app)
+        return onRequest?(app) ?? true
+    }
+    func isRunning(_ app: QuitApplication) -> Bool { running.contains(app.pid) }
+}
+
 @main
 struct MacSlimTests {
     @MainActor
@@ -380,6 +401,113 @@ struct MacSlimTests {
                 check(false, "Expected cleanable realistic candidates to exist")
             }
 
+            // Quit-and-rescan uses only injected apps and isolated files, never real user processes.
+            let quitHome = root.appendingPathComponent("QuitHome").path
+            let quitApps = root.appendingPathComponent("QuitApps").path
+            try dir(quitHome); try dir(quitApps)
+            let quitEnv = ScanEnvironment(homeDirectory: quitHome, applicationDirectories: [quitApps])
+            let quitBox = QuitActivityBox()
+            let quitClient = TestQuitClient()
+            let quitA = QuitApplication(pid: 71001, bundleID: "io.example.QuitOne", path: quitApps + "/Quit One.app", name: "Quit One", launchDate: oldDate)
+            let quitB = QuitApplication(pid: 71002, bundleID: "io.example.QuitTwo", path: quitApps + "/Quit Two.app", name: "Quit Two", launchDate: oldDate)
+            let quitUnrelated = QuitApplication(pid: 71003, bundleID: "io.example.QuitOneSibling", path: quitApps + "/Sibling.app", name: "Sibling", launchDate: oldDate)
+            for app in [quitA, quitB] {
+                try dir(app.path + "/Contents")
+                try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": app.bundleID, "CFBundleName": app.name], format: .xml, options: 0)
+                    .write(to: URL(fileURLWithPath: app.path + "/Contents/Info.plist"))
+                try file(quitHome + "/Library/Caches/" + app.bundleID + "/cache.bin")
+            }
+            let quitConfig = ScannerConfig(minCacheSizeMB: 1, minimumAgeDays: 14)
+            let quitSnapshot = ActivitySnapshot(apps: [quitA, quitB].map { RunningApplication(bundleID: $0.bundleID, path: $0.path) })
+            quitBox.write(quitSnapshot)
+            let quitScanner = ScannerEngine(environment: quitEnv, activity: { quitBox.read() })
+            let quitReport = await quitScanner.scan(config: quitConfig) { _ in }
+            check(quitReport.items.filter { $0.availability == .inUse }.count == 2, "Quit fixtures expose two locked application caches")
+            let quitStore = AppStore(environment: quitEnv, storageDirectoryURL: root.appendingPathComponent("QuitState"),
+                activity: { quitBox.read() }, testTrashDirectory: trash, quitClient: quitClient, quitTimeout: .milliseconds(20))
+            quitStore.config = quitConfig
+            quitStore.items = quitReport.items
+            quitClient.apps = [quitA, quitB, quitUnrelated]
+            quitClient.running = [quitA.pid, quitB.pid]
+            quitStore.searchText = "QuitOne"
+            quitStore.prepareQuitAndRescan()
+            check(quitStore.quitPlan?.applications == [quitA] && quitClient.requests.isEmpty && quitStore.isBusy,
+                "Confirmation is limited to current filter and sends no quit requests before consent")
+            quitStore.startScan(); quitStore.startCleanSelected(); quitStore.prepareQuitAndRescan()
+            check(!quitStore.isScanning && !quitStore.isCleaning && quitStore.quitPlan?.applications == [quitA], "Pending confirmation blocks conflicting tasks and duplicate preparation")
+            quitStore.cancelQuitAndRescan()
+            quitStore.confirmQuitAndRescan()
+            check(!quitStore.isBusy && quitClient.requests.isEmpty, "Cancel confirmation leaves apps and locked items untouched")
+            quitStore.items.append(contentsOf: quitStore.items.filter { $0.ownerBundleIDs.contains(quitA.bundleID) })
+            quitStore.prepareQuitAndRescan()
+            check(quitStore.quitPlan?.applications.count == 1, "Multiple cache items for one app produce a single quit target")
+            quitStore.searchText = ""
+            quitStore.confirmQuitAndRescan(); quitStore.confirmQuitAndRescan()
+            func waitForQuitStore() async -> Bool {
+                let deadline = ContinuousClock().now + .seconds(10)
+                while quitStore.isBusy && ContinuousClock().now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+                return !quitStore.isBusy
+            }
+            let acceptedFinished = await waitForQuitStore()
+            check(acceptedFinished && quitClient.requests == [quitA] && quitStore.items.allSatisfy { $0.availability == .inUse && !$0.isSelected },
+                "Accepted quit request without actual exit times out, rescans, and keeps every active cache locked; confirmed targets stay frozen")
+            check(quitStore.quitOutcome?.remainingNames == [quitA.name], "Timeout identifies applications not confirmed exited")
+            quitClient.requests = []
+            quitClient.onRequest = { _ in false }
+            quitStore.searchText = "QuitOne"
+            quitStore.prepareQuitAndRescan(); quitStore.confirmQuitAndRescan()
+            let refusedFinished = await waitForQuitStore()
+            check(refusedFinished && quitStore.items.allSatisfy { $0.inspectionOnly } && quitStore.quitOutcome?.remainingNames == [quitA.name],
+                "Refused normal quit never unlocks files or escalates to a force quit")
+            quitClient.requests = []
+            quitClient.onRequest = { app in quitClient.running.remove(app.pid); quitBox.write(ActivitySnapshot()); return true }
+            quitStore.searchText = ""
+            quitStore.prepareQuitAndRescan(); quitStore.confirmQuitAndRescan()
+            let successFinished = await waitForQuitStore()
+            check(successFinished && quitClient.requests == [quitA, quitB] && quitStore.items.count == 2 && quitStore.items.allSatisfy { !$0.inspectionOnly },
+                "Confirmed application exits trigger a fresh scan that makes idle caches reviewable")
+            check(quitStore.lastResults.isEmpty && fm.fileExists(atPath: quitHome + "/Library/Caches/" + quitA.bundleID + "/cache.bin"),
+                "Quit and rescan never deletes files automatically")
+            quitBox.write(quitSnapshot); quitStore.items = quitReport.items
+            quitClient.running = [quitA.pid, quitB.pid]
+            quitClient.onRequest = { app in
+                quitClient.running.remove(app.pid)
+                quitBox.write(ActivitySnapshot(executables: [quitA.path + "/Contents/Helpers/worker"]))
+                return true
+            }
+            quitStore.prepareQuitAndRescan(); quitStore.confirmQuitAndRescan()
+            let helperFinished = await waitForQuitStore()
+            check(helperFinished && quitStore.items.contains { $0.ownerBundleIDs.contains(quitA.bundleID) && $0.availability == .inUse },
+                "Surviving helper keeps its owner cache locked even when the main app has exited")
+            quitClient.apps = []; quitClient.requests = []; quitStore.items = quitReport.items
+            quitStore.prepareQuitAndRescan()
+            check(quitStore.quitPlan?.applications.isEmpty == true, "Background-only usage offers rescan without targeting arbitrary processes")
+            quitStore.confirmQuitAndRescan()
+            let backgroundFinished = await waitForQuitStore()
+            check(backgroundFinished && quitClient.requests.isEmpty && quitStore.items.contains { $0.availability == .inUse },
+                "Rescan-only path preserves background occupancy locks")
+            quitClient.apps = [quitA]; quitClient.running = [quitA.pid]; quitStore.items = quitReport.items
+            quitStore.prepareQuitAndRescan(); quitStore.confirmQuitAndRescan(); quitStore.stop()
+            let canceledQuitFinished = await waitForQuitStore()
+            check(canceledQuitFinished && quitClient.requests.isEmpty && quitStore.quitOutcome?.canceled == true && quitStore.items.allSatisfy { $0.availability == .inUse },
+                "Stopping before quit dispatch prevents requests and rescanning, preserving original locks")
+            quitClient.apps = [quitA, quitB]
+            quitClient.onRequest = { _ in quitStore.stop(); return true }
+            quitStore.prepareQuitAndRescan(); quitStore.confirmQuitAndRescan()
+            let stoppedAfterRequest = await waitForQuitStore()
+            check(stoppedAfterRequest && quitClient.requests == [quitA] && quitStore.quitOutcome?.canceled == true && quitStore.items.allSatisfy { $0.inspectionOnly },
+                "Stop after a dispatched request prevents later requests and rescan without pretending to undo the first request")
+            let nativeQuitClient = NativeApplicationQuitClient()
+            let selfTarget = QuitApplication(pid: ProcessInfo.processInfo.processIdentifier, bundleID: "", path: "", name: "Self", launchDate: nil)
+            let absentTarget = QuitApplication(pid: Int32.max, bundleID: "io.example.Absent", path: quitA.path, name: "Absent", launchDate: nil)
+            check(!nativeQuitClient.requestQuit(selfTarget) && !nativeQuitClient.applications().contains { $0.pid == selfTarget.pid },
+                "Native quit adapter excludes MacSlim itself from discovery and dispatch")
+            check(!nativeQuitClient.requestQuit(absentTarget) && !nativeQuitClient.isRunning(absentTarget), "Stale native process identities are safely rejected")
+            quitStore.isCleaning = true
+            quitStore.prepareQuitAndRescan()
+            check(quitStore.quitPlan == nil, "Cleanup in progress prevents a quit workflow from starting")
+            quitStore.isCleaning = false
+
             // Selection state & inspectionOnly UI logic regressions
             let selectionStore = AppStore(environment: realisticEnv, storageDirectoryURL: root.appendingPathComponent("SelectionState"), activity: realisticActivity, testTrashDirectory: trash)
             let inspectDummy = ScanItem(
@@ -541,6 +669,7 @@ struct MacSlimTests {
             }
             if case .channelFilteredOut = UpdateEvaluator.evaluate(manifest: manifest(channel: "beta", version: "1.2.0-beta.1"), currentVersion: "1.1.1", preferredChannel: "stable") { check(true, "Stable channel excludes beta") }
             else { check(false, "Stable channel excludes beta") }
+            try await runInventoryTests(check)
             let process = ProcessRunner.run("/usr/bin/seq", ["1", "30000"])
             check(process.status == 0 && process.output.contains("30000"), "Large subprocess output drains without pipe deadlock")
             check(fm.fileExists(atPath: privateDB) && fm.fileExists(atPath: privateChat) && fm.fileExists(atPath: pwGo), "All protected data remains after integration tests")
