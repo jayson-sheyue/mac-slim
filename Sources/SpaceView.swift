@@ -85,7 +85,7 @@ public struct SpaceView: View {
         .sheet(item: Binding(get: { store.inventoryPlan }, set: { if $0 == nil { store.cancelInventoryTrash() } })) { plan in confirmation(plan) }
         .sheet(item: $store.inventoryPreview) { preview in
             VStack(alignment: .leading, spacing: 12) {
-                Text(URL(fileURLWithPath: preview.path).lastPathComponent).font(.headline)
+                Text(preview.displayTitle ?? URL(fileURLWithPath: preview.path).lastPathComponent).font(.headline)
                 NativeInventoryPreview(url: URL(fileURLWithPath: preview.path)).frame(minWidth: 500, minHeight: 350)
                 HStack {
                     Button(L10n.tr(en: "Show in Finder", ja: "Finderで表示", zh: "在访达中显示", language: lang)) { store.reveal(preview.path) }
@@ -103,7 +103,7 @@ public struct SpaceView: View {
                         .toggleStyle(.checkbox).labelsHidden().disabled(store.isBusy)
                         .accessibilityLabel(L10n.tr(en: "Select \(item.name)", ja: "\(item.name)を選択", zh: "选择 \(item.name)", language: lang))
                 } else { Image(systemName: item.restriction == nil ? "app" : "lock.fill").foregroundColor(.secondary) }
-                Text(item.name).font(.headline).lineLimit(2)
+                itemHeading(item)
                 Spacer(minLength: 12)
                 Text(ByteFormatting.string(fromBytes: item.sizeBytes)).monospacedDigit()
             }
@@ -129,6 +129,14 @@ public struct SpaceView: View {
             }.controlSize(.small)
         }.padding(.vertical, 12)
     }
+    private func itemHeading(_ item: InventoryItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(item.displayName).font(.headline).lineLimit(2).help(item.displayName)
+            if item.displayName != item.name {
+                Text("(\(item.name))").font(.callout).foregroundColor(.secondary).lineLimit(2).help(item.name)
+            }
+        }.accessibilityElement(children: .combine)
+    }
     private func confirmation(_ plan: InventoryTrashPlan) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(plan.applicationPath == nil
@@ -139,7 +147,8 @@ public struct SpaceView: View {
                 : L10n.tr(en: "Moves only this app bundle to Trash, preserving its contents and signature. Settings, documents, accounts and other app data are kept. Background components outside the bundle remain. If the app provides an uninstaller, use it instead.", ja: "アプリ本体のみゴミ箱へ移動し、内容・署名は変更しません。設定・文書・アカウント等は保持し、本体の外にある常駐機能は残ります。公式アンインストーラがあればそちらを使ってください。", zh: "仅将此应用本体移至废纸篓，不裁剪内容或改动签名，保留设置、文稿、账户及其他应用数据。包外后台组件仍会保留；如有官方卸载器，应优先使用官方卸载器。", language: lang)).font(.callout).fixedSize(horizontal: false, vertical: true)
             List(plan.items) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(item.name) · \(ByteFormatting.string(fromBytes: item.sizeBytes))").font(.headline)
+                    itemHeading(item)
+                    Text(ByteFormatting.string(fromBytes: item.sizeBytes)).font(.callout)
                     Text(item.path).font(.caption).textSelection(.enabled)
                 }
             }

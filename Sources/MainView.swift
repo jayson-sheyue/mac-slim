@@ -517,7 +517,7 @@ public struct MainView: View {
                     ForEach(store.recoveryEntries.filter { $0.state != .restored }) { entry in
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(URL(fileURLWithPath: entry.originalPath).lastPathComponent)
+                                Text(entry.displayTitle)
                                 Text(entry.originalPath).font(.caption).foregroundColor(.secondary).textSelection(.enabled)
                                 if entry.state == .pending {
                                     Text(L10n.tr(

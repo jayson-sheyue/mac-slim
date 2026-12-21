@@ -35,6 +35,28 @@ func runInventoryTests(_ check: (Bool, String) -> Void) async throws {
     let busy = try makeApp("Busy", id: "io.example.Busy")
     let apple = try makeApp("System Like", id: "com.apple.Protected")
     let macslim = try makeApp("MacSlim", id: "com.macslim.cleaner")
+    let localizedApp = try makeApp("VideoFusion-macOS", id: "io.example.LocalizedEditor")
+    let localizedNameOnly = try makeApp("InternalTool", id: "io.example.LocalizedTool")
+    func localize(_ path: String, display: String, name: String) throws {
+        let info: [String: Any] = ["CFBundleIdentifier": path == localizedApp ? "io.example.LocalizedEditor" : "io.example.LocalizedTool",
+            "CFBundleDisplayName": "Internal Display", "CFBundleName": "Internal Name",
+            "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en", "zh-Hans"]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: URL(fileURLWithPath: path + "/Contents/Info.plist"))
+        for locale in ["en", "zh-Hans"] {
+            let resources = path + "/Contents/Resources/" + locale + ".lproj"
+            try dir(resources)
+            let strings = "\"CFBundleDisplayName\" = \"\(display)\";\n\"CFBundleName\" = \"\(name)\";\n"
+            try strings.data(using: .utf16)!.write(to: URL(fileURLWithPath: resources + "/InfoPlist.strings"))
+        }
+    }
+    try localize(localizedApp, display: "剪辑工具", name: "本地化名称")
+    try localize(localizedNameOnly, display: "  ", name: "友好工具名")
+    let noNames = apps + "/FilenameFallback.app"
+    try file(noNames + "/Contents/Resources/payload")
+    check(ApplicationDisplayName.resolve(at: localizedApp) == "剪辑工具", "Localized display name takes priority over internal bundle display and filename")
+    check(ApplicationDisplayName.resolve(at: localizedNameOnly) == "友好工具名", "Empty localized display names fall back to localized bundle names before raw internal names")
+    check(ApplicationDisplayName.resolve(at: quiet) == "Quiet", "A regular bundle name is used when there is no display-name metadata")
+    check(ApplicationDisplayName.resolve(at: noNames) == fm.displayName(atPath: noNames), "Missing name metadata safely falls back to the filesystem display name")
     let signature = try Data(contentsOf: URL(fileURLWithPath: quiet + "/Contents/_CodeSignature/CodeResources"))
     let env = ScanEnvironment(homeDirectory: home, applicationDirectories: [apps])
     let box = QuitActivityBox()
@@ -51,6 +73,13 @@ func runInventoryTests(_ check: (Bool, String) -> Void) async throws {
     check(try row(tmp).temporaryHint && !row(document).temporaryHint, "TMP is an informational name hint, independent of removal eligibility")
     check(try row(home + "/Documents").restriction == .protected && row(home + "/Pictures/Family.photoslibrary").restriction == .unsupported, "Standard user roots and special libraries remain inspection-only")
     check(try row(busy).restriction == .running && row(apple).restriction == .protected && row(macslim).restriction == .protected, "Running helpers, Apple apps and MacSlim itself are protected")
+    check(try row(localizedApp).displayName == "剪辑工具" && row(localizedApp).name == "VideoFusion-macOS.app" && row(localizedApp).displayTitle == "剪辑工具 (VideoFusion-macOS.app)",
+          "Inventory retains the original filename alongside the localized application name")
+    check(try row(localizedApp).path == localizedApp && row(localizedApp).bundleID == "io.example.LocalizedEditor", "Display names never replace an application's path or Bundle ID")
+    try file(home + "/Library/Caches/io.example.LocalizedEditor/cache.bin")
+    let cacheReport = await ScannerEngine(environment: env, activity: { box.read() }).scan(config: ScannerConfig(minCacheSizeMB: 1)) { _ in }
+    check(cacheReport.items.contains { $0.appName == "剪辑工具 (VideoFusion-macOS.app)" && $0.ownerBundleIDs.contains("io.example.LocalizedEditor") && $0.ownerAppPaths.contains(localizedApp) },
+          "Cache labels use familiar names while owner matching retains the original Bundle ID and path")
     for kind in InventoryKind.allCases {
         let values = report.items.filter { $0.kind == kind }.map(\.sizeBytes)
         check(values == values.sorted(by: >), "Inventory category \(kind.rawValue) is sorted by local allocated size")
@@ -92,6 +121,16 @@ func runInventoryTests(_ check: (Bool, String) -> Void) async throws {
         let restoredSignature = try Data(contentsOf: URL(fileURLWithPath: quiet + "/Contents/_CodeSignature/CodeResources"))
         check(restoredSignature == signature, "Application bundle and signature bytes survive Trash and restore unchanged")
     } else { check(false, "Application has recovery entry") }
+    let localizedItem = try row(localizedApp)
+    let localizedRemoval = await engine.trash(InventoryTrashPlan(items: [localizedItem], applicationPath: localizedApp)) { _, _, _ in }
+    check(localizedRemoval.results.first?.success == true && localizedRemoval.results.first?.title == localizedItem.displayTitle && !fm.fileExists(atPath: localizedApp),
+          "A friendly label reports removal of the original app path without renaming its bundle")
+    if let entry = await recovery.all().first(where: { $0.originalPath == localizedApp }) {
+        check(entry.applicationName == "剪辑工具" && entry.displayTitle == localizedItem.displayTitle && entry.trashPath?.hasSuffix("VideoFusion-macOS.app") == true,
+              "Recovery history keeps the actual name alongside the unmodified original filename")
+        _ = try await cleaner.restore(entry)
+        check(fm.fileExists(atPath: localizedApp) && !fm.fileExists(atPath: apps + "/剪辑工具.app"), "Restoring a localized app uses its original filename rather than the display name")
+    } else { check(false, "Localized app has recovery entry") }
     let changed = try row(document)
     try Data("changed".utf8).write(to: URL(fileURLWithPath: document))
     let changedResult = await engine.trash(InventoryTrashPlan(items: [changed], applicationPath: nil)) { _, _, _ in }
@@ -125,6 +164,20 @@ func runInventoryTests(_ check: (Bool, String) -> Void) async throws {
     let deadline = ContinuousClock().now + .seconds(10)
     while store.isBusy && ContinuousClock().now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     check(!store.isBusy && !store.inventoryItems.isEmpty && store.inventorySelection.isEmpty, "A completed space scan never automatically selects personal files or apps")
+    store.inventoryKind = .application; store.inventoryMinimumMB = 1
+    store.inventorySearch = "剪辑工具"
+    check(store.filteredInventoryItems.map(\.path) == [localizedApp], "Application search matches its localized product name")
+    store.inventorySearch = "videofusion-macos"
+    check(store.filteredInventoryItems.map(\.path) == [localizedApp], "Application search still matches the original internal filename case-insensitively")
+    if let displayItem = store.filteredInventoryItems.first {
+        store.previewInventory(displayItem)
+        check(store.inventoryPreview?.path == localizedApp && store.inventoryPreview?.displayTitle == displayItem.displayTitle, "Preview headers show both names while previewing the original path")
+        store.inventoryPreview = nil
+        store.prepareInventoryTrash(application: displayItem)
+        check(store.inventoryPlan?.applicationPath == localizedApp && store.inventoryPlan?.items.first?.displayName == "剪辑工具", "App-removal confirmation freezes the actual name and original target together")
+        store.cancelInventoryTrash()
+    }
+    store.inventorySearch = ""
     if let selected = store.inventoryItems.first(where: { $0.path == tmp }) {
         store.setInventorySelected(selected, true)
         store.prepareInventoryTrash()
@@ -152,4 +205,8 @@ func runInventoryTests(_ check: (Bool, String) -> Void) async throws {
     check(!store.isBusy && store.inventoryReport.canceled && store.inventorySelection.isEmpty, "Stopping an inventory scan waits for cancellation and leaves all partial results unselected")
     let encoded = try JSONEncoder().encode(await recovery.all())
     check((try JSONDecoder().decode([RecoveryEntry].self, from: encoded)).contains { $0.inventoryKind != nil }, "Inventory recovery scopes persist through JSON encoding")
+    var legacyEntries = try JSONSerialization.jsonObject(with: encoded) as! [[String: Any]]
+    for i in legacyEntries.indices { legacyEntries[i].removeValue(forKey: "applicationName") }
+    let decodedLegacy = try JSONDecoder().decode([RecoveryEntry].self, from: JSONSerialization.data(withJSONObject: legacyEntries))
+    check(decodedLegacy.count == legacyEntries.count && decodedLegacy.allSatisfy { $0.applicationName == nil }, "Existing recovery records without application names remain readable")
 }

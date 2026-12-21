@@ -4,7 +4,7 @@ English · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
 A native macOS cleanup utility that helps you inspect and remove leftover installer packages from app updates, accumulated caches, and historical logs. Built for macOS 13 and later as a Universal binary for Apple Silicon and Intel; see the [Testing Documentation](docs/testing.md) for verified environments.
 
-> This document corresponds to **1.3.0-beta.1 (prerelease)**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
+> This document corresponds to **1.3.0-beta.2 (prerelease)**. Official installer packages are defined by the assets listed on [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases); earlier versions have different feature sets and safety boundaries.
 
 ## Find large usage, then confirm what to remove
 
@@ -24,6 +24,14 @@ Source UI preview on macOS 15.7.7, using synthetic files and a simulated quit cl
 ![Captured quit-and-rescan sequence](docs/images/quit-rescan/en-flow.gif)
 
 [Installation & Build Guide](#installation--usage) · [Specific Scan Rules](#specific-scan-rules)
+
+**New in 1.3.0-beta.2 — recognizable app names.** Application rankings, preview headers, removal confirmations, operation results, and new recovery entries prioritize the app's macOS-localized display name, while retaining the original `.app` filename and full path. Both product names and original filenames are searchable. Missing or empty metadata falls back to the filesystem name; no brand-name guesses or app renames. Cache ownership still uses the original identifiers and paths. Names follow the app's available system localization rather than translating product brands with MacSlim's interface language.
+
+Captured from an isolated synthetic app whose display name differs from its filename; no real video editor was removed. The GIF contains two actual captured states: listing and confirmation.
+
+![Localized application name and original filename](docs/images/app-names/en-list.png)
+
+![The same app identity in listing and confirmation](docs/images/app-names/en-flow.gif)
 
 ## Space Review — new in 1.3.0-beta.1
 

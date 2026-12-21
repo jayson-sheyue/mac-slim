@@ -58,6 +58,14 @@ CI 配置 `macos-15`、`macos-15-intel`、`macos-26`。这些为已配置的检�
 - 非沙盒原生探针仅创建合成临时文件，实际验证默认 `lsof` 检查接受未打开文件、拒绝被自身保持打开的文件。GUI 使用合成 WAV 和应用包、隔离 State/Trash，完成排行、默认不选、Quick Look 无自动播放、目录确认移入废纸篓及从清理记录恢复、应用确认与 Escape 取消、三语切换、名称筛选、大小阈值和文件夹选择器取消验收。Finder 定位使用 `activateFileViewerSelecting`。2026-12-21 以当前源码重建隔离测试 App，点击“访谈录音_TMP.wav”的“在访达中显示”，在 Finder 的 Downloads 窗口确认该文件为 selected，再打开“显示简介”核对完整位置为 `/private/tmp/macslim-ui-space-review/Home/Downloads`；定位与选中正确。截图见 `docs/images/space-review/finder-selected.png`。
 - 三语 PNG 与四帧 GIF 在 `docs/images/space-review/`；GIF 为“大文件→大目录→应用→单独确认”的真实窗口截图序列，非真实用户数据录像。没有删除真实用户文件或应用、没有使用真实废纸篓；发布与 `/Applications` 安装以该版本远程 CI、Release 和安装凭据为准；尚未完成 Intel/macOS 13 实机 GUI 验收。
 
+## 实际应用名称（1.3.0-beta.2）
+
+- 应用名称来自 `Bundle.localizedInfoDictionary` 中的 `CFBundleDisplayName` / `CFBundleName`，再回退普通 Info 名称和文件系统名称，跳过空名称。使用应用提供的 macOS 本地化，未硬编码 VideoFusion 等品牌映射，不加载或启动第三方应用。
+- `InventoryItem.name`、路径和 Bundle ID 继续保持原值；本地化名称是独立展示字段。应用排行与确认并排显示两种名称，预览标题、处理结果和新增恢复记录保留同一双名称；搜索支持两种名称。缓存扫描只在归属匹配完成后更换标签，不改变匹配规则。
+- 回归覆盖本地化名称优先、空显示名回退、本地化 CFBundleName 优先于内部原名、普通 Bundle 名称、元数据缺失、原文件名保留、身份不变、缓存标签归属不变、双名称搜索、预览及确认、按原路径移入和恢复，以及无名称字段的旧恢复 JSON 兼容。
+- 本机 `./scripts/check.sh`：193 条 Swift 断言与 14 项 Python 测试通过；macOS 13 最低目标类型检查通过。只读核对真实 `/Applications/VideoFusion-macOS.app`，解析结果为“剪映专业版”；未修改、启动或卸载真实剪映。
+- 隔离 GUI 合成应用仅模拟“剪映专业版（示例） / VideoFusion-macOS.app”的命名差异，中英日列表和确认窗口均显示完整双名称及路径，原生预览标题一致，取消后无删除。截图和两帧 GIF 位于 `docs/images/app-names/`；发布、CI 和本机安装身份由对应版本记录及安装凭据确认。
+
 ## 候选产物
 
 ```sh

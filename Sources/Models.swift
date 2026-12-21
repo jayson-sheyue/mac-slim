@@ -422,6 +422,12 @@ public struct RecoveryEntry: Identifiable, Codable, Sendable {
     // Optional fields preserve compatibility with existing cache recovery records.
     public var inventoryKind: InventoryKind? = nil
     public var inventoryRoot: String? = nil
+    public var applicationName: String? = nil
+    public var displayTitle: String {
+        let raw = URL(fileURLWithPath: originalPath).lastPathComponent
+        guard let name = applicationName, !name.isEmpty, name != raw else { return raw }
+        return "\(name) (\(raw))"
+    }
     public enum State: String, Codable, Sendable { case pending, trashed, restored }
 }
 
@@ -444,8 +450,8 @@ public struct DiskUsageInfo: Sendable {
 
 public enum AppMetadata {
     public static let appName = "MacSlim"
-    public static let version = "1.3.0-beta.1"
-    public static let buildNumber = 119
+    public static let version = "1.3.0-beta.2"
+    public static let buildNumber = 120
     public static let defaultChannel = "beta"
     public static let minSystemVersion = "13.0"
     public static let repositoryURL = "https://github.com/jayson-sheyue/mac-slim"

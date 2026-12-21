@@ -278,7 +278,7 @@ public final class AppStore: ObservableObject {
         items.filter { item in
             (selectedCategory == nil || selectedCategory == item.category) &&
             (availabilityFilter == nil || availabilityFilter == item.availability) &&
-            (searchText.isEmpty || [item.title, item.appName, item.path].contains { $0.localizedCaseInsensitiveContains(searchText) })
+            (searchText.isEmpty || ([item.title, item.appName, item.path] + item.ownerAppPaths).contains { $0.localizedCaseInsensitiveContains(searchText) })
         }
     }
     public var hasCleanableFilteredItems: Bool { filteredItems.contains { !$0.inspectionOnly } }
@@ -606,7 +606,7 @@ public final class AppStore: ObservableObject {
     public var filteredInventoryItems: [InventoryItem] {
         inventoryItems.filter { item in
             item.kind == inventoryKind && item.sizeBytes >= Int64(inventoryMinimumMB) * 1024 * 1024 &&
-            (inventorySearch.isEmpty || item.path.localizedCaseInsensitiveContains(inventorySearch))
+            (inventorySearch.isEmpty || [item.displayName, item.name, item.path].contains { $0.localizedCaseInsensitiveContains(inventorySearch) })
         }
     }
     public var selectedInventoryItems: [InventoryItem] {
@@ -698,7 +698,7 @@ public final class AppStore: ObservableObject {
         do {
             try FileSafety.validate(item.path, roots: [item.root])
             guard try FileSafety.stamp(item.path) == item.stamp.root else { throw SafetyError.refused(InventoryRestriction.incomplete.title(config.language)) }
-            inventoryPreview = InventoryPreview(path: item.path)
+            inventoryPreview = InventoryPreview(path: item.path, displayTitle: item.displayTitle)
         } catch { inventoryStatus = .message(error.localizedDescription) }
     }
     public func copyDiagnostics() {

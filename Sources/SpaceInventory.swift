@@ -34,11 +34,34 @@ public struct InventoryItem: Identifiable, Sendable {
     public let stamp: TreeStamp
     public let bundleID: String?
     public let restriction: InventoryRestriction?
+    public var applicationName: String? = nil
+    /// The filesystem name stays separate from presentation and is used for all file operations.
     public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var displayName: String { kind == .application ? (applicationName ?? name) : name }
+    public var displayTitle: String { displayName == name ? name : "\(displayName) (\(name))" }
     public var sizeBytes: Int64 { stamp.allocatedBytes }
     public var temporaryHint: Bool {
         let tokens = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         return tokens.contains { ["tmp", "temp", "temporary"].contains($0) }
+    }
+}
+
+public enum ApplicationDisplayName {
+    public static func resolve(at path: String) -> String {
+        let bundle = Bundle(url: URL(fileURLWithPath: path))
+        let localized = bundle?.localizedInfoDictionary
+        // Localized bundle names can be the familiar product name even when a raw
+        // CFBundleDisplayName exists (for example an internal executable name).
+        for value in [localized?["CFBundleDisplayName"], localized?["CFBundleName"],
+                      bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName"),
+                      bundle?.object(forInfoDictionaryKey: "CFBundleName")] {
+            if let value = value as? String {
+                let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
+        let finderName = FileManager.default.displayName(atPath: path).trimmingCharacters(in: .whitespacesAndNewlines)
+        return finderName.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : finderName
     }
 }
 
@@ -60,6 +83,7 @@ public struct InventoryTrashPlan: Identifiable, Sendable {
 public struct InventoryPreview: Identifiable {
     public var id: String { path }
     public let path: String
+    public var displayTitle: String? = nil
 }
 
 public enum InventoryPolicy {
@@ -236,7 +260,8 @@ public struct InventoryScanner: Sendable {
                                 let blocked: InventoryRestriction? = !node.complete ? .incomplete : node.cloud ? .cloud :
                                     (id == nil || id?.isEmpty == true || id?.hasPrefix("com.apple.") == true || id == Bundle.main.bundleIdentifier || id == "com.macslim.cleaner") ? .protected :
                                     running.isBusy(path: path, bundleIDs: id.map { [$0] } ?? [], appPaths: [path]) ? .running : nil
-                                add(InventoryItem(path: path, root: root, kind: .application, stamp: node.stamp, bundleID: id, restriction: blocked))
+                                add(InventoryItem(path: path, root: root, kind: .application, stamp: node.stamp, bundleID: id, restriction: blocked,
+                                                  applicationName: ApplicationDisplayName.resolve(at: path)))
                             } else { try scanApps(path, depth: depth + 1) }
                         } catch is CancellationError { throw CancellationError() }
                         catch { notice(error.localizedDescription + " · " + path) }
@@ -271,12 +296,12 @@ public struct InventoryTrashEngine: Sendable {
         let targets = InventoryPolicy.nonOverlapping(plan.items)
         guard plan.applicationPath == nil ? targets.allSatisfy({ $0.kind != .application }) :
             (targets.count == 1 && targets[0].kind == .application && targets[0].path == plan.applicationPath) else {
-            report.results = targets.map { CleanedItemResult(title: $0.name, success: false, processedBytes: 0, message: InventoryRestriction.protected.title(L10n.current)) }
+            report.results = targets.map { CleanedItemResult(title: $0.displayTitle, success: false, processedBytes: 0, message: InventoryRestriction.protected.title(L10n.current)) }
             return report
         }
         for item in targets {
             if Task.isCancelled { report.canceled = true; break }
-            await onProgress(report.results.count, targets.count, item.name)
+            await onProgress(report.results.count, targets.count, item.displayTitle)
             let result = await trashItem(item, applicationPath: plan.applicationPath)
             report.results.append(result)
         }
@@ -312,7 +337,7 @@ public struct InventoryTrashEngine: Sendable {
             let planned = testTrashDirectory.map { $0 + "/" + UUID().uuidString + "-" + item.name }
             var entry = RecoveryEntry(id: UUID(), originalPath: item.path, trashPath: planned, stamp: item.stamp.root,
                 tree: item.stamp, ownerBundleIDs: item.bundleID.map { [$0] } ?? [], ownerAppPaths: item.kind == .application ? [item.path] : [], createdAt: Date(), state: .pending,
-                inventoryKind: item.kind, inventoryRoot: item.root)
+                inventoryKind: item.kind, inventoryRoot: item.root, applicationName: item.kind == .application ? item.displayName : nil)
             try await recovery.put(entry)
             do {
                 try Task.checkCancellation()
@@ -337,11 +362,11 @@ public struct InventoryTrashEngine: Sendable {
             } catch { try? await recovery.remove(entry.id); throw error }
             entry.state = .trashed
             do { try await recovery.put(entry) }
-            catch { return CleanedItemResult(title: item.name, success: false, processedBytes: item.sizeBytes,
+            catch { return CleanedItemResult(title: item.displayTitle, success: false, processedBytes: item.sizeBytes,
                 message: L10n.tr(en: "Moved to Trash; recovery journal update failed. Check History before retrying.", ja: "ゴミ箱へ移動しましたが復元記録の更新に失敗しました。再試行前に履歴を確認してください。", zh: "已移至废纸篓，但恢复记录更新失败。重试前请检查清理记录。")) }
-            return CleanedItemResult(title: item.name, success: true, processedBytes: item.sizeBytes,
+            return CleanedItemResult(title: item.displayTitle, success: true, processedBytes: item.sizeBytes,
                 message: L10n.tr(en: "Moved to Trash. Space is reclaimed after emptying Trash.", ja: "ゴミ箱へ移動しました。空にすると空き容量を回収できます。", zh: "已移至废纸篓，清空废纸篓后才可能释放空间。"))
-        } catch { return CleanedItemResult(title: item.name, success: false, processedBytes: 0, message: error.localizedDescription) }
+        } catch { return CleanedItemResult(title: item.displayTitle, success: false, processedBytes: 0, message: error.localizedDescription) }
     }
     public static func verifyNoOpenFiles(_ path: String) throws {
         // lsof output is consumed only as status, never retained or surfaced as private file paths.

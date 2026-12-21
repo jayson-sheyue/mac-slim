@@ -49,6 +49,7 @@ public struct ScannerEngine: Sendable {
         let cutoff = Date().addingTimeInterval(-Double(min(3650, max(1, config.minimumAgeDays))) * 86400)
         let library = environment.library
         var apps: [AppInfo] = []
+        var appDisplayNames: [String: String] = [:]
         var seen = Set<String>()
         var omittedWarnings = 0
         var noticed = Set<String>()
@@ -222,7 +223,16 @@ public struct ScannerEngine: Sendable {
                     }
                 }
                 seen.insert(path)
-                let resolvedAppName = matching.first(where: { !$0.name.isEmpty })?.name
+                let resolvedOwnerName = matching.first(where: { !$0.name.isEmpty }).map { app -> String in
+                    guard !app.path.isEmpty else { return app.name }
+                    if let cached = appDisplayNames[app.path] { return cached }
+                    let display = ApplicationDisplayName.resolve(at: app.path)
+                    let raw = URL(fileURLWithPath: app.path).lastPathComponent
+                    let label = display == raw || display == app.bundleName ? display : "\(display) (\(raw))"
+                    appDisplayNames[app.path] = label
+                    return label
+                }
+                let resolvedAppName = resolvedOwnerName
                     ?? environment.writableRoots.first(where: { FileSafety.isBelow(path, $0) }).flatMap { String(path.dropFirst($0.count + 1)).components(separatedBy: "/").first }
                     ?? URL(fileURLWithPath: path).lastPathComponent
                 report.items.append(ScanItem(title: title ?? URL(fileURLWithPath: path).lastPathComponent,

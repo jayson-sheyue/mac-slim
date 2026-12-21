@@ -4,7 +4,7 @@
 
 原生 macOS 瘦身工具，帮你找出软件更新后留下的安装包、积累的缓存和历史日志，检查后再清理。面向 macOS 13 及以上，提供 Apple Silicon 和 Intel 通用构建；已验证的环境见[测试记录](docs/testing.md)。
 
-> 本文对应 **1.3.0-beta.1 预发布版本**。安装包以 [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases) 实际列出的资产为准；旧版本的功能与安全边界不同。
+> 本文对应 **1.3.0-beta.2 预发布版本**。安装包以 [GitHub Releases](https://github.com/jayson-sheyue/mac-slim/releases) 实际列出的资产为准；旧版本的功能与安全边界不同。
 
 ## 先找出大块占用，再确认清理
 
@@ -24,6 +24,14 @@
 ![退出并重扫的窗口截图序列](docs/images/quit-rescan/zh-flow.gif)
 
 [安装与构建说明](#安装与使用) · [查看具体清理规则](#具体扫描规则)
+
+**1.3.0-beta.2 新增：优先显示实际应用名称。** 应用排行、预览标题、移除确认、处理结果和新建恢复记录优先使用应用的 macOS 本地化名称，同时保留原始 `.app` 文件名与完整路径，例如“剪映专业版（VideoFusion-macOS.app）”。实际名称和原文件名均可搜索。名称信息为空或缺失时回退到文件名，不猜测品牌、不重命名应用。缓存归属判断继续使用原标识和路径；显示名称跟随应用提供的系统本地化，不随 MacSlim 界面语言强行翻译品牌。
+
+下图是名称与文件名不同的合成应用窗口实拍，未移除真实剪映。GIF 为“应用排行 → 单独确认”的两帧真实截图序列。
+
+![实际应用名称与原始文件名](docs/images/app-names/zh-list.png)
+
+![排行与移除确认中的一致名称](docs/images/app-names/zh-flow.gif)
 
 ## 空间排行——1.3.0-beta.1 新增
 
